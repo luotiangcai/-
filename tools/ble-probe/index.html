@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>Omi BLE 调试页（ble-probe）</title>
+<style>
+  :root {
+    --bg: #0b1220;
+    --card: #111a2b;
+    --line: #1f2c44;
+    --text: #e5edf9;
+    --muted: #93a4bd;
+    --accent: #4f9cf9;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    -webkit-text-size-adjust: 100%;
+    padding-bottom: 28px;
+  }
+  header { padding: 16px 14px 8px; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  main { padding: 0 10px; display: grid; gap: 10px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px;
+  }
+  .card h2 {
+    font-size: 14px;
+    margin: 0 0 8px;
+    color: #cfe0f7;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .card h2 .hint { font-size: 11.5px; color: var(--muted); font-weight: 400; }
+  .notice {
+    font-size: 12.5px;
+    color: #cbd8ea;
+    background: #0f1b30;
+    border: 1px solid #1e3350;
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .notice code, code.mono { font-family: var(--mono); font-size: 12px; background: #0a1526; padding: 1px 4px; border-radius: 4px; word-break: break-all; }
+  pre.cmd {
+    background: #0a1526;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    overflow-x: auto;
+    margin: 6px 0;
+    color: #d7e6ff;
+  }
+  .status {
+    display: inline-block;
+    font-size: 12.5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .status.ok { color: var(--ok); border-color: rgba(52, 211, 153, .5); }
+  .status.busy { color: var(--accent); border-color: rgba(79, 156, 249, .5); }
+  .status.error { color: var(--bad); border-color: rgba(248, 113, 113, .5); }
+  .status.warn { color: var(--warn); border-color: rgba(251, 191, 36, .5); }
+  .btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  button {
+    min-height: 44px;
+    border-radius: 10px;
+    border: 1px solid #2a3d5e;
+    background: #16233a;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 8px 10px;
+    cursor: pointer;
+  }
+  button:active { transform: scale(.985); }
+  button:disabled { opacity: .45; }
+  button.primary { background: linear-gradient(180deg, #2f7fe0, #1f66c4); border-color: #3f8ae6; }
+  button.ghost { background: transparent; }
+  button.danger { color: #fecaca; border-color: #5b2a2a; }
+  dl.kv { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 5px 8px; font-size: 13px; align-items: baseline; margin: 10px 0 0; }
+  dl.kv dt { color: var(--muted); }
+  dl.kv dd { margin: 0; word-break: break-word; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .stat { background: #0e1728; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .stat .k { font-size: 11.5px; color: var(--muted); }
+  .stat .v { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 1px; word-break: break-word; }
+  .stat .v.small { font-size: 13px; font-weight: 600; }
+  .subhead { font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  .fragseq { font-family: var(--mono); font-size: 12px; color: #a9c4e6; word-break: break-all; line-height: 1.5; }
+  .level-track { height: 10px; border-radius: 999px; background: #0a1526; border: 1px solid var(--line); overflow: hidden; margin: 8px 0; }
+  .level-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #34d399, #fbbf24, #f87171); transition: width .1s linear; }
+  canvas#wave { width: 100%; height: 96px; display: block; background: #0a1526; border: 1px solid var(--line); border-radius: 8px; }
+  .frames { display: grid; gap: 4px; max-height: 220px; overflow-y: auto; }
+  .frame-row { font-family: var(--mono); font-size: 11.5px; color: #c8d9f1; background: #0e1728; border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; word-break: break-all; }
+  .logbox { font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: #c6d6ec; background: #0a121f; border: 1px solid var(--line); border-radius: 8px; padding: 8px; height: 240px; overflow-y: auto; }
+  .logbox .log-line { white-space: pre-wrap; word-break: break-word; }
+  .logctrl { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .logctrl button { min-height: 34px; font-size: 12.5px; padding: 4px 10px; }
+  .pause-hint { font-size: 12px; color: var(--warn); margin-top: 6px; display: none; }
+  .small-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  footer { color: var(--muted); font-size: 11.5px; padding: 14px 14px 24px; line-height: 1.6; }
+  @media (min-width: 640px) {
+    main { max-width: 760px; margin: 0 auto; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Omi BLE 调试页</h1>
+  <div class="sub">Web Bluetooth 只读探测：扫描 / 连接 / 解析 3 字节头 / 重组 Opus 帧 / 保存 .bin。不向设备写入任何数据。</div>
+</header>
+
+<main>
+  <section class="notice">
+    <b>使用条件</b>：Chrome / Edge + Android；页面必须在 <b>HTTPS</b> 或 <b>localhost / 127.0.0.1</b> 下打开，否则浏览器不提供 Web Bluetooth。
+    <pre class="cmd">cd /root/workspace/omi-lite/tools/ble-probe && python3 -m http.server 8080</pre>
+    手机 Chrome 打开 <code>http://127.0.0.1:8080/</code>（服务就跑在这台手机上时）。
+    若服务起在电脑上：请在电脑 Chrome 打开 <code>http://localhost:8080/</code>；手机访问电脑 IP 属于非安全上下文，Web Bluetooth 不可用。
+    <br>点「连接设备」后选名称 <code>Omi</code> 的设备。订阅音频后设备会自动推流，无需写指令。
+    <br>单包最大字节数可用于粗略估算 MTU；Web Bluetooth 标准接口不暴露 MTU，Android App 端建议 <code>requestMtu(517)</code>。
+  </section>
+
+  <section class="card">
+    <h2>连接与设备信息 <span id="status" class="status">未连接</span></h2>
+    <div class="btns">
+      <button id="btnConnect" class="primary">连接设备</button>
+      <button id="btnDisconnect" class="danger" disabled>断开连接</button>
+      <button id="btnStop" disabled>停止接收</button>
+      <button id="btnClear">清空数据</button>
+    </div>
+    <dl class="kv">
+      <dt>设备名</dt><dd id="devName">—</dd>
+      <dt>订阅状态</dt><dd id="svcStatus">—</dd>
+      <dt>型号</dt><dd id="infoModel">—</dd>
+      <dt>固件版本</dt><dd id="infoFw">—</dd>
+      <dt>硬件版本</dt><dd id="infoHw">—</dd>
+      <dt>厂商</dt><dd id="infoManuf">—</dd>
+      <dt>电量</dt><dd id="infoBattery">—</dd>
+      <dt>codec</dt><dd id="infoCodec">—</dd>
+      <dt>按钮事件</dt><dd id="infoButton">—</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>包号与帧统计 <span class="hint">包号 uint16 LE，回绕已按模 65536 处理</span></h2>
+    <div class="grid2">
+      <div class="stat"><div class="k">通知数</div><div class="v" id="stNotify">0</div></div>
+      <div class="stat"><div class="k">当前包号</div><div class="v" id="stPkt">—</div></div>
+      <div class="stat"><div class="k">负载字节</div><div class="v" id="stPayload">0 B</div></div>
+      <div class="stat"><div class="k">音频帧数</div><div class="v" id="stFrames">0</div></div>
+      <div class="stat"><div class="k">平均帧大小</div><div class="v" id="stAvg">—</div></div>
+      <div class="stat"><div class="k">丢包（估算）</div><div class="v" id="stLost">0</div></div>
+      <div class="stat"><div class="k">重复包号</div><div class="v" id="stDup">0</div></div>
+      <div class="stat"><div class="k">计数器重置</div><div class="v" id="stReset">0</div></div>
+      <div class="stat"><div class="k">分片跳号</div><div class="v" id="stFragGap">0</div></div>
+      <div class="stat"><div class="k">分片重复</div><div class="v" id="stFragDup">0</div></div>
+      <div class="stat"><div class="k">孤立分片</div><div class="v" id="stOrphan">0</div></div>
+      <div class="stat"><div class="k">单包最大</div><div class="v" id="stMaxPkt">0 B</div></div>
+      <div class="stat"><div class="k">时长 / 帧率</div><div class="v small" id="stRate">—</div></div>
+      <div class="stat"><div class="k">可保存缓冲</div><div class="v small" id="stSaved">0 帧</div></div>
+    </div>
+    <div class="subhead">最近分片序号（每个通知的第 3 字节；0 = 新帧开始）</div>
+    <div class="fragseq" id="stFragSeq">—</div>
+  </section>
+
+  <section class="card">
+    <h2>波形 / 试解码 <span class="hint" id="decStatus">未开始</span></h2>
+    <canvas id="wave" width="600" height="96"></canvas>
+    <div class="level-track"><div class="level-fill" id="levelFill"></div></div>
+    <dl class="kv" style="margin-top:6px">
+      <dt>已解码</dt><dd id="decFrames">0 帧</dd>
+    </dl>
+    <div class="small-note">WebCodecs 可选功能：只试解前 300 帧并画电平；不支持或失败会自动静默降级，不影响记录与保存。</div>
+  </section>
+
+  <section class="card">
+    <h2>最近重组帧 <span class="hint">每行 = 一帧，显示前 16 字节</span></h2>
+    <div class="frames" id="frameList"><div class="frame-row">（等待第一帧…）</div></div>
+  </section>
+
+  <section class="card">
+    <h2>保存</h2>
+    <div class="btns">
+      <button id="btnSaveBin" class="primary" disabled>保存音频 .bin</button>
+      <button id="btnSaveJson" disabled>保存元数据 .json</button>
+    </div>
+    <div class="small-note">.bin 格式：每帧 <code class="mono">[2 字节小端长度][Opus 帧数据]</code> 连续拼接，文件名 <code class="mono">ble-probe-&lt;时间&gt;.bin</code>。<br>.json 记录设备名、时间、帧数、丢包统计等元数据（不含音频）。</div>
+  </section>
+
+  <section class="card">
+    <h2>实时日志 <span class="hint" id="logCount">0 行</span></h2>
+    <div class="logctrl">
+      <button id="btnPauseLog" class="ghost">暂停日志</button>
+      <button id="btnClearLog" class="ghost">清空日志</button>
+      <button id="btnDownloadLog" class="ghost">下载日志</button>
+    </div>
+    <div class="logbox" id="logBox"></div>
+    <div class="pause-hint" id="pauseHint">日志已暂停显示（仍在记录，下载仍包含全部日志）</div>
+  </section>
+</main>
+
+<footer>
+  说明：本页只做只读探测（读设备信息/电量/codec，订阅音频与按钮通知），不写入设备。数据只留在本机浏览器里。
+  协议：通知 = 3 字节头（byte0-1 包号 uint16 小端 + byte2 分片序号）+ Opus 帧片段；分片序号 0 表示新帧开始。
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  var UUIDS = {
+    audioService: '19b10000-e8f2-537e-4f6c-d104768a1214',
+    audioData: '19b10001-e8f2-537e-4f6c-d104768a1214',
+    codec: '19b10002-e8f2-537e-4f6c-d104768a1214',
+    batteryService: '0000180f-0000-1000-8000-00805f9b34fb',
+    batteryLevel: '00002a19-0000-1000-8000-00805f9b34fb',
+    deviceInfo: '0000180a-0000-1000-8000-00805f9b34fb',
+    model: '00002a24-0000-1000-8000-00805f9b34fb',
+    firmware: '00002a26-0000-1000-8000-00805f9b34fb',
+    hardware: '00002a27-0000-1000-8000-00805f9b34fb',
+    manufacturer: '00002a29-0000-1000-8000-00805f9b34fb',
+    buttonService: '23ba7924-0000-1000-7450-346eac492e92',
+    buttonChar: '23ba7925-0000-1000-7450-346eac492e92'
+  };
+
+  var LIMITS = {
+    maxLogs: 4000,
+    maxLogDom: 400,
+    maxPendingLogs: 400,
+    maxFramesBytes: 16 * 1024 * 1024,
+    maxDecodeFrames: 300,
+    maxLastFrames: 10
+  };
+
+  var PACKET_RESET_THRESHOLD = 4096;
+
+  var el = {};
+
+  var state = {
+    connecting: false,
+    device: null,
+    deviceName: '',
+    server: null,
+    audioChar: null,
+    buttonChar: null,
+    receiving: false,
+    audioSubscribed: false,
+    buttonSubscribed: false,
+    sessionStamp: '',
+    sessionStartIso: '',
+    notifyCount: 0,
+    payloadBytes: 0,
+    maxNotifyBytes: 0,
+    lastPacket: -1,
+    lostPackets: 0,
+    dupPackets: 0,
+    counterResets: 0,
+    frames: [],
+    framesBytes: 0,
+    framesTruncated: false,
+    frameCount: 0,
+    frameBytesSum: 0,
+    frameBytesMin: Infinity,
+    frameBytesMax: 0,
+    lastFrames: [],
+    curFrame: null,
+    expectedFrag: -1,
+    fragGaps: 0,
+    fragDups: 0,
+    orphanFragments: 0,
+    orphanWarned: false,
+    fragSeq: [],
+    codecHex: '',
+    battery: -1,
+    firmware: '',
+    buttonCount: 0,
+    firstNotifyAt: 0,
+    lastNotifyAt: 0,
+    logPaused: false,
+    logs: [],
+    pendingLogs: [],
+    uiScheduled: false,
+    logThrottle: {}
+  };
+
+  var decode = {
+    started: false,
+    enabled: false,
+    failed: false,
+    decoder: null,
+    fed: 0,
+    decoded: 0,
+    ring: null,
+    ringLen: 3200,
+    level: 0,
+    lastDraw: 0
+  };
+
+  // ---------- 基础工具 ----------
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : '' + n;
+  }
+
+  function nowStr() {
+    var d = new Date();
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) +
+      '.' + ('00' + d.getMilliseconds()).slice(-3);
+  }
+
+  function tsStamp() {
+    var d = new Date();
+    return '' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) +
+      '-' + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
+  }
+
+  function hex(bytes, maxLen) {
+    if (!bytes || bytes.length === 0) return '';
+    var n = Math.min(bytes.length, maxLen || bytes.length);
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var h = bytes[i].toString(16);
+      out.push(h.length < 2 ? '0' + h : h);
+    }
+    var s = out.join(' ');
+    if (bytes.length > n) s += ' …';
+    return s;
+  }
+
+  function decodeUtf8(bytes) {
+    try {
+      var text = new TextDecoder('utf-8').decode(bytes);
+      text = text.replace(/\u0000+$/g, '').trim();
+      return text;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function fmtBytes(n) {
+    if (!n) return '0 B';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function fmtInt(n) {
+    try {
+      return n.toLocaleString('zh-CN');
+    } catch (e) {
+      return String(n);
+    }
+  }
+
+  function errText(e) {
+    if (!e) return '未知错误';
+    if (typeof e === 'string') return e;
+    return (e.name ? e.name + ': ' : '') + (e.message || String(e));
+  }
+
+  // ---------- 日志 ----------
+
+  function updateLogCount() {
+    if (el.logCount) el.logCount.textContent = state.logs.length + ' 行';
+  }
+
+  function appendLogLine(line) {
+    var box = el.logBox;
+    if (!box) return;
+    var nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+    var div = document.createElement('div');
+    div.className = 'log-line';
+    div.textContent = line;
+    box.appendChild(div);
+    while (box.childElementCount > LIMITS.maxLogDom) {
+      box.removeChild(box.firstChild);
+    }
+    if (nearBottom) box.scrollTop = box.scrollHeight;
+    updateLogCount();
+  }
+
+  function log(msg) {
+    var line = '[' + nowStr() + '] ' + msg;
+    state.logs.push(line);
+    if (state.logs.length > LIMITS.maxLogs) {
+      state.logs.splice(0, state.logs.length - LIMITS.maxLogs);
+    }
+    if (state.logPaused) {
+      state.pendingLogs.push(line);
+      if (state.pendingLogs.length > LIMITS.maxPendingLogs) state.pendingLogs.shift();
+    } else {
+      appendLogLine(line);
+    }
+    updateLogCount();
+  }
+
+  function logThrottled(key, msg, ms) {
+    var interval = ms || 1500;
+    var now = Date.now();
+    if (state.logThrottle[key] && now - state.logThrottle[key] < interval) return;
+    state.logThrottle[key] = now;
+    log(msg);
+  }
+
+  function toggleLogPause() {
+    state.logPaused = !state.logPaused;
+    if (el.btnPauseLog) el.btnPauseLog.textContent = state.logPaused ? '继续日志' : '暂停日志';
+    if (el.pauseHint) el.pauseHint.style.display = state.logPaused ? 'block' : 'none';
+    if (!state.logPaused) {
+      var pending = state.pendingLogs;
+      state.pendingLogs = [];
+      for (var i = 0; i < pending.length; i++) appendLogLine(pending[i]);
+      log('日志已恢复显示');
+    } else {
+      updateLogCount();
+    }
+  }
+
+  function clearLog() {
+    state.logs = [];
+    state.pendingLogs = [];
+    if (el.logBox) el.logBox.innerHTML = '';
+    updateLogCount();
+    log('日志已清空');
+  }
+
+  // ---------- 状态与 UI ----------
+
+  function setStatus(text, kind) {
+    if (!el.status) return;
+    el.status.textContent = text;
+    el.status.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function renderSvcStatus() {
+    if (!el.svcStatus) return;
+    var audio = state.audioSubscribed ? '音频 ✓' : '音频 —';
+    var button = state.buttonSubscribed ? '按钮 ✓' : '按钮 —';
+    var suffix = state.audioSubscribed ? (state.receiving ? '（接收中）' : '（已暂停）') : '';
+    el.svcStatus.textContent = audio + ' / ' + button + suffix;
+  }
+
+  function updateButtons() {
+    if (!el.btnConnect) return;
+    var connected = !!(state.device && state.device.gatt && state.device.gatt.connected);
+    var hasBluetooth = typeof navigator.bluetooth !== 'undefined';
+    el.btnConnect.disabled = state.connecting || !hasBluetooth;
+    el.btnDisconnect.disabled = !connected;
+    el.btnStop.disabled = !state.audioChar;
+    el.btnStop.textContent = state.receiving ? '停止接收' : '继续接收';
+    el.btnSaveBin.disabled = state.frames.length === 0;
+    el.btnSaveJson.disabled = state.notifyCount === 0 && state.frames.length === 0;
+  }
+
+  function scheduleUI() {
+    if (state.uiScheduled) return;
+    state.uiScheduled = true;
+    window.requestAnimationFrame(renderUI);
+  }
+
+  function renderFrameList() {
+    if (!el.frameList) return;
+    el.frameList.innerHTML = '';
+    if (state.lastFrames.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'frame-row';
+      empty.textContent = '（等待第一帧…）';
+      el.frameList.appendChild(empty);
+      return;
+    }
+    for (var i = state.lastFrames.length - 1; i >= 0; i--) {
+      var f = state.lastFrames[i];
+      var row = document.createElement('div');
+      row.className = 'frame-row';
+      var head = '#' + f.index + '  ' + f.size + 'B  分片=' + f.frags + (f.complete ? '' : '  ⚠️不完整');
+      row.textContent = head + '  ' + f.hex;
+      el.frameList.appendChild(row);
+    }
+  }
+
+  function renderUI() {
+    state.uiScheduled = false;
+    if (!el.stNotify) return;
+
+    el.stNotify.textContent = fmtInt(state.notifyCount);
+    el.stPkt.textContent = state.lastPacket < 0 ? '—' : String(state.lastPacket);
+    el.stPayload.textContent = fmtBytes(state.payloadBytes);
+    el.stFrames.textContent = fmtInt(state.frameCount);
+    el.stAvg.textContent = state.frameCount ? (state.frameBytesSum / state.frameCount).toFixed(1) + ' B' : '—';
+    el.stLost.textContent = fmtInt(state.lostPackets);
+    el.stDup.textContent = fmtInt(state.dupPackets);
+    el.stReset.textContent = fmtInt(state.counterResets);
+    el.stFragGap.textContent = fmtInt(state.fragGaps);
+    el.stFragDup.textContent = fmtInt(state.fragDups);
+    el.stOrphan.textContent = fmtInt(state.orphanFragments);
+    el.stMaxPkt.textContent = fmtBytes(state.maxNotifyBytes);
+
+    var durationMs = (state.firstNotifyAt && state.lastNotifyAt) ? (state.lastNotifyAt - state.firstNotifyAt) : 0;
+    var seconds = durationMs / 1000;
+    var rate = seconds >= 1 ? (state.frameCount / seconds).toFixed(1) + ' 帧/秒' : '—';
+    el.stRate.textContent = (seconds > 0 ? seconds.toFixed(1) + ' s · ' : '') + rate;
+    el.stSaved.textContent = fmtInt(state.frames.length) + ' 帧 / ' + fmtBytes(state.framesBytes) +
+      (state.framesTruncated ? '（已截断）' : '');
+
+    var seq = state.fragSeq;
+    el.stFragSeq.textContent = seq.length ? seq.slice(-40).join(' ') : '—';
+
+    renderSvcStatus();
+    renderFrameList();
+
+    el.decFrames.textContent = fmtInt(decode.decoded) + ' 帧';
+    if (decode.enabled && decode.decoded > 0) drawWave();
+
+    var pct = 0;
+    if (decode.level > 0) {
+      var db = 20 * Math.log10(decode.level + 1e-9);
+      pct = Math.max(0, Math.min(100, db + 100));
+    }
+    if (el.levelFill) el.levelFill.style.width = pct.toFixed(0) + '%';
+
+    updateButtons();
+  }
+
+  // ---------- 试解码（可选，失败静默降级） ----------
+
+  function setDecodeStatus(text) {
+    if (el.decStatus) el.decStatus.textContent = text;
+  }
+
+  function initDecoder() {
+    if (decode.started) return;
+    decode.started = true;
+    if (typeof AudioDecoder === 'undefined' || typeof EncodedAudioChunk === 'undefined') {
+      setDecodeStatus('WebCodecs 不可用，已降级');
+      log('浏览器没有 WebCodecs AudioDecoder，跳过试解码（只记录原始 Opus 帧，不影响保存）');
+      return;
+    }
+    var config = { codec: 'opus', sampleRate: 16000, numberOfChannels: 1 };
+    try {
+      var supportCheck;
+      if (typeof AudioDecoder.isConfigSupported === 'function') {
+        supportCheck = AudioDecoder.isConfigSupported(config);
+      } else {
+        supportCheck = Promise.resolve({ supported: true });
+      }
+      Promise.resolve(supportCheck).then(function (res) {
+        if (!res || res.supported !== true) {
+          throw new Error('浏览器不支持 Opus 16k 单声道解码配置');
+        }
+        var decoder = new AudioDecoder({
+          output: handleDecoded,
+          error: function (e) { decodeFail(e); }
+        });
+        decoder.configure(config);
+        decode.decoder = decoder;
+        decode.enabled = true;
+        setDecodeStatus('就绪：试解码前 ' + LIMITS.maxDecodeFrames + ' 帧');
+        log('WebCodecs 解码器已就绪（可选功能，最多试解前 ' + LIMITS.maxDecodeFrames + ' 帧；不影响原始帧记录）');
+      }).catch(function (e) {
+        decodeFail(e);
+      });
+    } catch (e) {
+      decodeFail(e);
+    }
+  }
+
+  function handleDecoded(audioData) {
+    if (!decode.enabled) {
+      try { audioData.close(); } catch (e) {}
+      return;
+    }
+    try {
+      var n = audioData.numberOfFrames;
+      var fmt = audioData.format;
+      if (fmt !== 'f32-planar' && fmt !== 'f32') {
+        throw new Error('未知输出格式 ' + fmt);
+      }
+      var samples = new Float32Array(n);
+      audioData.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
+      appendSamples(samples);
+      decode.decoded++;
+      var now = performance.now();
+      if (now - decode.lastDraw > 100) {
+        decode.lastDraw = now;
+        scheduleUI();
+      }
+    } catch (e) {
+      decodeFail(e);
+    } finally {
+      try { audioData.close(); } catch (e2) {}
+    }
+  }
+
+  function appendSamples(samples) {
+    if (!decode.ring) return;
+    var n = samples.length;
+    if (n >= decode.ringLen) {
+      decode.ring.set(samples.subarray(n - decode.ringLen));
+    } else {
+      decode.ring.copyWithin(0, n);
+      decode.ring.set(samples, decode.ringLen - n);
+    }
+    var count = Math.min(n, 160);
+    var sum = 0;
+    for (var i = n - count; i < n; i++) {
+      sum += samples[i] * samples[i];
+    }
+    decode.level = Math.sqrt(sum / Math.max(1, count));
+  }
+
+  function drawWave() {
+    var canvas = el.wave;
+    if (!canvas || !decode.ring) return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    var w = canvas.width;
+    var h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+    var ring = decode.ring;
+    var N = decode.ringLen;
+    var step = N / w;
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (var x = 0; x < w; x++) {
+      var idx = Math.floor(x * step) % N;
+      var v = ring[idx];
+      if (v > 1) v = 1;
+      else if (v < -1) v = -1;
+      var y = h / 2 - v * (h / 2 - 6);
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  function decodeFail(e) {
+    if (decode.failed) return;
+    decode.failed = true;
+    decode.enabled = false;
+    var msg = errText(e);
+    setDecodeStatus('解码已降级：' + msg);
+    log('WebCodecs 试解码失败，已静默降级（记录/保存不受影响）：' + msg);
+    try {
+      if (decode.decoder && decode.decoder.state !== 'closed') decode.decoder.close();
+    } catch (e2) {}
+    decode.decoder = null;
+  }
+
+  function feedDecoder(data) {
+    if (!decode.enabled || !decode.decoder) return;
+    if (decode.fed >= LIMITS.maxDecodeFrames) return;
+    try {
+      var chunk = new EncodedAudioChunk({
+        type: 'key',
+        timestamp: decode.fed * 10000,
+        data: data
+      });
+      decode.decoder.decode(chunk);
+      decode.fed++;
+    } catch (e) {
+      decodeFail(e);
+    }
+  }
+
+  function flushDecoder() {
+    if (!decode.decoder || !decode.enabled) return;
+    try {
+      var p = decode.decoder.flush();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) {}
+  }
+
+  // ---------- 协议解析 ----------
+
+  function trackPacket(pkt) {
+    var last = state.lastPacket;
+    state.lastPacket = pkt;
+    if (last < 0) {
+      log('首个包号：' + pkt + '（之后按连续性判断丢包）');
+      return;
+    }
+    var delta = (pkt - last + 65536) % 65536;
+    if (delta === 0) {
+      state.dupPackets++;
+      logThrottled('dup', '重复包号：' + pkt + '（同号通知，计为重复）');
+    } else if (delta >= PACKET_RESET_THRESHOLD) {
+      state.counterResets++;
+      log('包号疑似重置或长间隔：' + last + ' → ' + pkt + '（不按丢包统计）');
+    } else if (delta > 1) {
+      var lost = delta - 1;
+      state.lostPackets += lost;
+      logThrottled('lost', '丢包：包号 ' + last + ' → ' + pkt + '，约丢 ' + lost + ' 条通知');
+    }
+  }
+
+  function trackFragment(frag, payload) {
+    if (frag === 0) {
+      if (state.curFrame) finishCurrentFrame();
+      state.curFrame = { chunks: [], bytes: 0, frags: 0, complete: true };
+      state.expectedFrag = 0;
+    } else if (!state.curFrame) {
+      state.orphanFragments++;
+      if (!state.orphanWarned) {
+        state.orphanWarned = true;
+        log('收到分片 ' + frag + ' 但还没遇到序号 0（可能从半帧开始或丢包）；这些分片不参与重组');
+      }
+      return;
+    } else {
+      if (frag < state.expectedFrag) {
+        state.fragDups++;
+        logThrottled('fragdup', '分片重复/乱序：收到 ' + frag + '，期望 ' + state.expectedFrag + '（已忽略该分片）');
+        return;
+      }
+      if (frag > state.expectedFrag) {
+        state.fragGaps++;
+        state.curFrame.complete = false;
+        logThrottled('fraggap', '分片跳号：期望 ' + state.expectedFrag + '，收到 ' + frag + '（该帧标记不完整）');
+      }
+    }
+    state.curFrame.chunks.push(payload.slice());
+    state.curFrame.bytes += payload.length;
+    state.curFrame.frags++;
+    state.expectedFrag = frag + 1;
+    state.fragSeq.push(frag);
+    if (state.fragSeq.length > 600) {
+      state.fragSeq.splice(0, state.fragSeq.length - 600);
+    }
+  }
+
+  function finishCurrentFrame() {
+    var frame = state.curFrame;
+    state.curFrame = null;
+    state.expectedFrag = -1;
+    if (!frame || frame.chunks.length === 0) return;
+    var data;
+    if (frame.chunks.length === 1) {
+      data = frame.chunks[0];
+    } else {
+      data = new Uint8Array(frame.bytes);
+      var off = 0;
+      for (var i = 0; i < frame.chunks.length; i++) {
+        data.set(frame.chunks[i], off);
+        off += frame.chunks[i].length;
+      }
+    }
+    recordFrame(data, frame);
+  }
+
+  function recordFrame(data, frameMeta) {
+    state.frameCount++;
+    state.frameBytesSum += data.length;
+    if (data.length < state.frameBytesMin) state.frameBytesMin = data.length;
+    if (data.length > state.frameBytesMax) state.frameBytesMax = data.length;
+
+    var entry = {
+      index: state.frameCount,
+      size: data.length,
+      frags: frameMeta.frags,
+      complete: frameMeta.complete,
+      hex: hex(data, 16)
+    };
+    state.lastFrames.push(entry);
+    if (state.lastFrames.length > LIMITS.maxLastFrames) state.lastFrames.shift();
+
+    if (data.length > 65535) {
+      log('单帧过大（' + data.length + ' B），无法用 2 字节长度前缀保存，已跳过');
+    } else if (state.framesBytes + data.length > LIMITS.maxFramesBytes) {
+      if (!state.framesTruncated) {
+        state.framesTruncated = true;
+        log('音频缓冲已达上限（16 MB），后续帧只统计不保存；请先「保存音频」再「清空数据」');
+      }
+    } else {
+      state.frames.push(data);
+      state.framesBytes += data.length;
+    }
+
+    if (state.frameCount === 1) {
+      log('第 1 帧重组完成：' + data.length + ' B，分片数=' + frameMeta.frags +
+        (frameMeta.complete ? '' : '（不完整）'));
+    }
+    feedDecoder(data);
+  }
+
+  // ---------- 通知回调 ----------
+
+  function onAudioData(event) {
+    var dv = event.target.value;
+    if (!dv) return;
+    var bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+    if (bytes.length < 3) {
+      logThrottled('shortnotify', '收到 ' + bytes.length + ' 字节的异常通知（不足 3 字节头），已忽略');
+      return;
+    }
+    var now = performance.now();
+    if (!state.firstNotifyAt) state.firstNotifyAt = now;
+    state.lastNotifyAt = now;
+    state.notifyCount++;
+    state.payloadBytes += bytes.length - 3;
+    if (bytes.length > state.maxNotifyBytes) state.maxNotifyBytes = bytes.length;
+
+    var pkt = bytes[0] | (bytes[1] << 8);
+    var frag = bytes[2];
+    var payload = bytes.subarray(3);
+
+    if (state.notifyCount <= 3) {
+      log('通知 #' + state.notifyCount + '：' + bytes.length + ' B  包号=' + pkt +
+        '  分片=' + frag + '  负载=' + payload.length + ' B');
+    }
+    trackPacket(pkt);
+    trackFragment(frag, payload);
+    if (state.notifyCount % 1000 === 0) {
+      log('已收到 ' + state.notifyCount + ' 条通知，重组 ' + state.frameCount + ' 帧');
+    }
+    scheduleUI();
+  }
+
+  function onButtonData(event) {
+    var dv = event.target.value;
+    if (!dv) return;
+    var bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+    state.buttonCount++;
+    var text = '按钮通知 #' + state.buttonCount + '：' + bytes.length + ' B  hex=' + (hex(bytes, 32) || '(空)');
+    log(text);
+    if (el.infoButton) {
+      el.infoButton.textContent = '收到 ' + state.buttonCount + ' 次（最后 ' + bytes.length + ' B）';
+    }
+    scheduleUI();
+  }
+
+  // ---------- GATT 读取 ----------
+
+  function readChar(server, serviceUuid, characteristicUuid) {
+    return server.getPrimaryService(serviceUuid)
+      .then(function (svc) { return svc.getCharacteristic(characteristicUuid); })
+      .then(function (chr) { return chr.readValue(); })
+      .then(function (dv) {
+        return new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+      });
+  }
+
+  function readDeviceInfo(server) {
+    var items = [
+      { target: 'infoModel', uuid: UUIDS.model, label: '型号' },
+      { target: 'infoFw', uuid: UUIDS.firmware, label: '固件版本' },
+      { target: 'infoHw', uuid: UUIDS.hardware, label: '硬件版本' },
+      { target: 'infoManuf', uuid: UUIDS.manufacturer, label: '厂商' }
+    ];
+    var chain = Promise.resolve();
+    items.forEach(function (item) {
+      chain = chain.then(function () {
+        return readChar(server, UUIDS.deviceInfo, item.uuid).then(function (bytes) {
+          var text = decodeUtf8(bytes);
+          if (el[item.target]) el[item.target].textContent = text || ('hex ' + hex(bytes, 24));
+          log(item.label + '：' + (text || ('hex ' + hex(bytes, 24))));
+          if (item.uuid === UUIDS.firmware) state.firmware = text;
+        }).catch(function (e) {
+          if (el[item.target]) el[item.target].textContent = '不可用';
+          log(item.label + ' 读取失败：' + errText(e));
+        });
+      });
+    });
+    return chain;
+  }
+
+  function readCodec(server) {
+    return readChar(server, UUIDS.audioService, UUIDS.codec).then(function (bytes) {
+      state.codecHex = hex(bytes, 8);
+      var first = bytes.length > 0 ? bytes[0] : -1;
+      var judge = first === 20 ? ' ✓ Opus 16k 单声道' : ' ⚠️ 期望 20';
+      if (el.infoCodec) {
+        el.infoCodec.textContent = 'hex ' + (state.codecHex || '(空)') + '（首字节 ' + first + '）' + judge;
+      }
+      log('codec 特征：hex=' + (state.codecHex || '(空)') + '  首字节=' + first + judge);
+    }).catch(function (e) {
+      if (el.infoCodec) el.infoCodec.textContent = '读取失败';
+      log('codec 读取失败：' + errText(e) + '（可能固件不对或服务 UUID 不匹配）');
+    });
+  }
+
+  function readBattery(server) {
+    return readChar(server, UUIDS.batteryService, UUIDS.batteryLevel).then(function (bytes) {
+      var pct = bytes.length > 0 ? bytes[0] : -1;
+      state.battery = pct;
+      if (el.infoBattery) {
+        if (pct >= 0 && pct <= 100) {
+          el.infoBattery.textContent = pct + '%';
+        } else {
+          el.infoBattery.textContent = '异常值 hex=' + (hex(bytes, 8) || '(空)');
+        }
+      }
+      log('电量：' + (pct >= 0 && pct <= 100 ? pct + '%' : ('异常读数 ' + hex(bytes, 8))));
+    }).catch(function (e) {
+      if (el.infoBattery) el.infoBattery.textContent = '不可用';
+      log('电量读取失败：' + errText(e));
+    });
+  }
+
+  // ---------- 订阅 ----------
+
+  function subscribeAudio(server) {
+    return server.getPrimaryService(UUIDS.audioService)
+      .then(function (svc) { return svc.getCharacteristic(UUIDS.audioData); })
+      .then(function (chr) {
+        state.audioChar = chr;
+        chr.addEventListener('characteristicvaluechanged', onAudioData);
+        return chr.startNotifications().then(function () {
+          state.audioSubscribed = true;
+          state.receiving = true;
+          log('已订阅音频通知：设备会自动持续推流（无需写指令）');
+          renderSvcStatus();
+          updateButtons();
+        });
+      })
+      .catch(function (e) {
+        log('音频订阅失败：' + errText(e));
+        renderSvcStatus();
+      });
+  }
+
+  function subscribeButton(server) {
+    return server.getPrimaryService(UUIDS.buttonService)
+      .then(function (svc) { return svc.getCharacteristic(UUIDS.buttonChar); })
+      .then(function (chr) {
+        state.buttonChar = chr;
+        chr.addEventListener('characteristicvaluechanged', onButtonData);
+        return chr.startNotifications().then(function () {
+          state.buttonSubscribed = true;
+          log('已订阅按钮通知（按一下设备按钮，这里应出现一条通知）');
+          renderSvcStatus();
+        });
+      })
+      .catch(function (e) {
+        log('按钮订阅失败（可选，不影响音频）：' + errText(e));
+        renderSvcStatus();
+      });
+  }
+
+  // ---------- 连接 / 断开 ----------
+
+  function connect() {
+    if (state.connecting) return;
+    state.connecting = true;
+    updateButtons();
+    setStatus('选择设备…', 'busy');
+    if (typeof navigator.bluetooth === 'undefined') {
+      state.connecting = false;
+      updateButtons();
+      setStatus('不支持 Web Bluetooth', 'error');
+      log('当前浏览器不支持 Web Bluetooth，请换 Chrome / Edge（Android 版）');
+      return;
+    }
+    var request;
+    try {
+      request = navigator.bluetooth.requestDevice({
+        filters: [
+          { services: [UUIDS.audioService] },
+          { namePrefix: 'Omi' }
+        ],
+        optionalServices: [
+          UUIDS.audioService,
+          UUIDS.buttonService,
+          UUIDS.batteryService,
+          UUIDS.deviceInfo
+        ]
+      });
+    } catch (e) {
+      state.connecting = false;
+      updateButtons();
+      setStatus('连接失败', 'error');
+      log('连接失败：' + errText(e));
+      return;
+    }
+    request.then(function (device) {
+      if (!device) throw new Error('没有选择设备');
+      state.device = device;
+      state.deviceName = device.name || '(未命名)';
+      state.sessionStamp = tsStamp();
+      state.sessionStartIso = new Date().toISOString();
+      if (el.devName) el.devName.textContent = state.deviceName;
+      device.addEventListener('gattserverdisconnected', onGattDisconnected);
+      log('已选择设备：' + state.deviceName + '  id=' + (device.id || '(无 id)'));
+      setStatus('连接 GATT…', 'busy');
+      if (!device.gatt) throw new Error('该设备不支持 GATT 连接');
+      return device.gatt.connect().then(function (server) {
+        state.server = server;
+        log('GATT 已连接，开始读取设备信息…');
+        setStatus('已连接', 'ok');
+        updateButtons();
+        return readDeviceInfo(server)
+          .then(function () { return readCodec(server); })
+          .then(function () { return readBattery(server); })
+          .then(function () { return subscribeAudio(server); })
+          .then(function () { return subscribeButton(server); })
+          .then(function () {
+            initDecoder();
+            log('初始化完成：codec / 电量 / 音频 / 按钮 都已尝试；可以开始看统计了');
+          });
+      });
+    }).catch(function (e) {
+      log('连接失败：' + errText(e));
+      setStatus('连接失败', 'error');
+      if (state.device && state.device.gatt && !state.device.gatt.connected) {
+        state.device = null;
+      }
+    }).then(function () {
+      state.connecting = false;
+      updateButtons();
+      renderSvcStatus();
+      scheduleUI();
+    });
+  }
+
+  function onGattDisconnected() {
+    state.receiving = false;
+    state.audioSubscribed = false;
+    state.buttonSubscribed = false;
+    state.audioChar = null;
+    state.buttonChar = null;
+    finishCurrentFrame();
+    flushDecoder();
+    setStatus('已断开', 'warn');
+    log('设备已断开连接' + (state.deviceName ? '（' + state.deviceName + '）' : ''));
+    renderSvcStatus();
+    updateButtons();
+    scheduleUI();
+  }
+
+  function disconnect() {
+    var connected = !!(state.device && state.device.gatt && state.device.gatt.connected);
+    if (!connected) {
+      log('当前没有连接');
+      return;
+    }
+    try {
+      state.device.gatt.disconnect();
+    } catch (e) {
+      log('断开失败：' + errText(e));
+    }
+  }
+
+  function toggleReceiving() {
+    if (!state.audioChar) {
+      log('还没有音频特征，先连接设备');
+      return;
+    }
+    var chr = state.audioChar;
+    if (state.receiving) {
+      chr.stopNotifications().then(function () {
+        state.receiving = false;
+        finishCurrentFrame();
+        flushDecoder();
+        log('已停止接收音频通知（点「继续接收」可恢复）');
+        renderSvcStatus();
+        updateButtons();
+        scheduleUI();
+      }).catch(function (e) {
+        log('停止接收失败：' + errText(e));
+      });
+    } else {
+      chr.startNotifications().then(function () {
+        state.receiving = true;
+        log('已恢复接收音频通知');
+        renderSvcStatus();
+        updateButtons();
+      }).catch(function (e) {
+        log('恢复接收失败：' + errText(e));
+      });
+    }
+  }
+
+  // ---------- 清空 / 保存 ----------
+
+  function clearCaptured() {
+    state.frames = [];
+    state.framesBytes = 0;
+    state.framesTruncated = false;
+    state.frameCount = 0;
+    state.frameBytesSum = 0;
+    state.frameBytesMin = Infinity;
+    state.frameBytesMax = 0;
+    state.lastFrames = [];
+    state.curFrame = null;
+    state.expectedFrag = -1;
+    state.notifyCount = 0;
+    state.payloadBytes = 0;
+    state.maxNotifyBytes = 0;
+    state.lastPacket = -1;
+    state.lostPackets = 0;
+    state.dupPackets = 0;
+    state.counterResets = 0;
+    state.fragGaps = 0;
+    state.fragDups = 0;
+    state.orphanFragments = 0;
+    state.orphanWarned = false;
+    state.fragSeq = [];
+    state.buttonCount = 0;
+    state.firstNotifyAt = 0;
+    state.lastNotifyAt = 0;
+    if (el.infoButton) el.infoButton.textContent = '—';
+    log('已清空缓存与统计（连接/订阅保持不变；包号连续性从下一条通知重新开始）');
+    renderUI();
+  }
+
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 10000);
+  }
+
+  function saveBin() {
+    if (state.frames.length === 0) {
+      log('没有可保存的音频帧');
+      return;
+    }
+    var parts = [];
+    var total = 0;
+    for (var i = 0; i < state.frames.length; i++) {
+      var f = state.frames[i];
+      var head = new Uint8Array(2);
+      head[0] = f.length & 255;
+      head[1] = (f.length >> 8) & 255;
+      parts.push(head, f);
+      total += f.length + 2;
+    }
+    var blob = new Blob(parts, { type: 'application/octet-stream' });
+    var name = 'ble-probe-' + (state.sessionStamp || tsStamp()) + '.bin';
+    downloadBlob(blob, name);
+    log('已生成 ' + name + '：' + state.frames.length + ' 帧 / ' + fmtBytes(total) +
+      '（含每帧 2 字节长度前缀）');
+  }
+
+  function buildMeta() {
+    var durationSec = 0;
+    if (state.firstNotifyAt && state.lastNotifyAt) {
+      durationSec = Math.round((state.lastNotifyAt - state.firstNotifyAt) / 100) / 10;
+    }
+    return {
+      tool: 'omi-lite ble-probe',
+      version: 1,
+      savedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      device: state.deviceName || null,
+      sessionStartedAt: state.sessionStartIso || null,
+      captureDurationSec: durationSec,
+      notifications: state.notifyCount,
+      payloadBytes: state.payloadBytes,
+      frames: state.frameCount,
+      framesSaved: state.frames.length,
+      framesSavedBytes: state.framesBytes,
+      framesTruncated: state.framesTruncated,
+      lostPacketsEstimated: state.lostPackets,
+      duplicatePackets: state.dupPackets,
+      counterResets: state.counterResets,
+      fragmentGaps: state.fragGaps,
+      orphanFragments: state.orphanFragments,
+      avgFrameSize: state.frameCount ? Math.round((state.frameBytesSum / state.frameCount) * 10) / 10 : null,
+      minFrameSize: state.frameCount ? state.frameBytesMin : null,
+      maxFrameSize: state.frameCount ? state.frameBytesMax : null,
+      maxNotificationBytes: state.maxNotifyBytes,
+      codecHex: state.codecHex || null,
+      codecExpected: 20,
+      batteryPercent: state.battery >= 0 && state.battery <= 100 ? state.battery : null,
+      firmware: state.firmware || null,
+      buttonEvents: state.buttonCount,
+      audio: {
+        codec: 'Opus',
+        sampleRate: 16000,
+        channels: 1,
+        frameDurationMs: 10,
+        bitrateBps: 32000,
+        container: 'repeated [uint16 little-endian length][opus frame data]'
+      },
+      protocolNote: '通知 = 3 字节头（byte0-1 包号 uint16 LE，byte2 分片序号）+ Opus 帧片段；分片序号 0 开新帧。'
+    };
+  }
+
+  function saveJson() {
+    var meta = buildMeta();
+    var blob = new Blob([JSON.stringify(meta, null, 2)], { type: 'application/json' });
+    var name = 'ble-probe-' + (state.sessionStamp || tsStamp()) + '.json';
+    downloadBlob(blob, name);
+    log('已生成 ' + name + '（元数据，不含音频）');
+  }
+
+  function downloadLog() {
+    if (state.logs.length === 0) {
+      log('日志为空，没有什么可下载');
+      return;
+    }
+    var blob = new Blob([state.logs.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
+    var name = 'ble-probe-' + (state.sessionStamp || tsStamp()) + '.log.txt';
+    downloadBlob(blob, name);
+    log('已生成 ' + name + '（' + state.logs.length + ' 行）');
+  }
+
+  // ---------- 初始化 ----------
+
+  function cacheEls() {
+    el.status = $('status');
+    el.btnConnect = $('btnConnect');
+    el.btnDisconnect = $('btnDisconnect');
+    el.btnStop = $('btnStop');
+    el.btnClear = $('btnClear');
+    el.devName = $('devName');
+    el.svcStatus = $('svcStatus');
+    el.infoModel = $('infoModel');
+    el.infoFw = $('infoFw');
+    el.infoHw = $('infoHw');
+    el.infoManuf = $('infoManuf');
+    el.infoBattery = $('infoBattery');
+    el.infoCodec = $('infoCodec');
+    el.infoButton = $('infoButton');
+    el.stNotify = $('stNotify');
+    el.stPkt = $('stPkt');
+    el.stPayload = $('stPayload');
+    el.stFrames = $('stFrames');
+    el.stAvg = $('stAvg');
+    el.stLost = $('stLost');
+    el.stDup = $('stDup');
+    el.stReset = $('stReset');
+    el.stFragGap = $('stFragGap');
+    el.stFragDup = $('stFragDup');
+    el.stOrphan = $('stOrphan');
+    el.stMaxPkt = $('stMaxPkt');
+    el.stRate = $('stRate');
+    el.stSaved = $('stSaved');
+    el.stFragSeq = $('stFragSeq');
+    el.decStatus = $('decStatus');
+    el.decFrames = $('decFrames');
+    el.levelFill = $('levelFill');
+    el.wave = $('wave');
+    el.frameList = $('frameList');
+    el.btnSaveBin = $('btnSaveBin');
+    el.btnSaveJson = $('btnSaveJson');
+    el.btnPauseLog = $('btnPauseLog');
+    el.btnClearLog = $('btnClearLog');
+    el.btnDownloadLog = $('btnDownloadLog');
+    el.logBox = $('logBox');
+    el.pauseHint = $('pauseHint');
+    el.logCount = $('logCount');
+  }
+
+  function init() {
+    cacheEls();
+    decode.ring = new Float32Array(decode.ringLen);
+
+    el.btnConnect.addEventListener('click', connect);
+    el.btnDisconnect.addEventListener('click', disconnect);
+    el.btnStop.addEventListener('click', toggleReceiving);
+    el.btnClear.addEventListener('click', clearCaptured);
+    el.btnSaveBin.addEventListener('click', saveBin);
+    el.btnSaveJson.addEventListener('click', saveJson);
+    el.btnPauseLog.addEventListener('click', toggleLogPause);
+    el.btnClearLog.addEventListener('click', clearLog);
+    el.btnDownloadLog.addEventListener('click', downloadLog);
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        logThrottled('hidden', '页面切到后台：部分浏览器会限流 BLE 通知，建议保持页面前台');
+      }
+    });
+
+    setDecodeStatus(typeof AudioDecoder === 'undefined'
+      ? '无 WebCodecs，将只记录原始帧'
+      : '未开始');
+    renderUI();
+    updateButtons();
+
+    log('调试页就绪：先点「连接设备」，在浏览器弹窗里选择 Omi。');
+    if (!window.isSecureContext) {
+      log('当前不是安全上下文（需要 HTTPS 或 localhost / 127.0.0.1），Web Bluetooth 不可用');
+    }
+    if (typeof navigator.bluetooth === 'undefined') {
+      log('当前浏览器不支持 Web Bluetooth，请用 Chrome / Edge（Android 版）');
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>

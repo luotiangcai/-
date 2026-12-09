@@ -1,0 +1,27 @@
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# runtime data / secrets
+server/.env
+server/data/
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# whisper.cpp 源码 / 模型（用 scripts/install_whisper_cpp.sh 生成）
+models/
+
+# android / gradle
+app/.gradle/
+app/build/
+app/local.properties
+*.apk
+*.keystore
+
+# os
+.DS_Store

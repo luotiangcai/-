@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Omi 记录</string>
+    <string name="notification_channel_name">Omi 录音与上传</string>
+    <string name="notification_channel_description">显示录音、连接状态和上传进度</string>
+    <string name="notification_title">Omi 录音</string>
+    <string name="notification_stop">停止</string>
+</resources>

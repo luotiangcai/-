@@ -1,0 +1,16 @@
+services:
+  omi-lite:
+    build: ./server
+    container_name: omi-lite
+    restart: unless-stopped
+    env_file:
+      - ./server/.env
+    environment:
+      DATA_DIR: /data
+    ports:
+      # 只监听本机，公网访问请在前面加 Caddy/Nginx 或 Tailscale
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./data:/data
+      # whisper.cpp 二进制与模型（可选，ASR_PROVIDER=whisper_cpp 时用）
+      - ./models:/models:ro

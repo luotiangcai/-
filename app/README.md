@@ -1,0 +1,188 @@
+# Omi Lite — Android App
+
+手机端 **Kotlin + Jetpack Compose** App：连接 Omi 吊坠（BLE），把 Opus 音频帧落盘到本地队列，并上传到自建后端做转写/摘要/检索。
+
+> **⚠️ 本工程未在本机编译验证。**
+> 开发环境（手机上的 proot Ubuntu）没有 Android SDK / NDK，无法运行 Gradle 或 `assembleDebug`。
+> 代码按固定版本依赖保守编写（Compose 稳定 API、无实验性 opt-in、不引用未声明依赖），并做了静态交叉检查；
+> **实际可编译性以 GitHub Actions 的 `assembleDebug` 结果为准**（见下文 CI 一节）。首次在 CI 跑通时请把第一条
+> 失败日志反馈给 App 负责人。
+
+---
+
+## 功能
+
+| 页面 | 作用 |
+| --- | --- |
+| 设备 | 扫描/连接 Omi（按名称 `Omi` 或音频服务 UUID 匹配）、显示固件/型号/电量/音频编码、权限状态与「去授权」、BLE 调试日志 |
+| 录音 | 开始/停止前台录音服务；显示录音时长、已收帧数、丢包数、丢弃帧、待上传帧；重试本地待上传队列 |
+| 会话 | 拉取 `GET /api/v1/conversations`，下拉刷新，`processing` 会话每 3 秒自动轮询，点进详情 |
+| 详情 | 标题/时间/状态/摘要/待办/分段转写（`[mm:ss] text`）；删除；失败时「重试」 |
+| 设置 | 服务器地址、TOKEN、设备备注、是否上传；保存 +「测试连接」(`/health`)；显示 App 构建版本与后端版本 |
+
+录音链路：
+
+1. Android 12+ 授予「附近的设备」权限（`BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT`），Android 13+ 再授予通知权限；
+2. 打开吊坠滑动开关让其广播，设备页点「扫描并连接」；连接后协商 MTU 并订阅音频通知（无需配对）；
+3. 录音页「开始录音」→ 前台服务（`connectedDevice|dataSync`）持续收帧：
+   - 3 字节通知头（2B 包号小端 + 1B 分片序号，0 = 新帧）在 `FrameAssembler` 中重组为完整 Opus 帧；
+   - 帧以追加写方式落盘到 `files/pending/<recordingId>/frames.bin`（带 6B 头 `[4B 帧号][2B 长度]`），`meta.json` 记录上传水位；
+   - 同时通过 WebSocket 向 `POST /api/v1/sessions` 得到的 `session_id` 上传：每帧发 `2B 小端序号 + Opus 帧` 二进制；
+   - 断线用指数退避（1s→30s）重连，**复用同一个 `session_id`**，从服务端已确认的帧号继续；
+4. 「停止录音」→ 冲刷最后一个帧 → 发送文本 `{"type":"end"}` → 等服务端 `{"type":"ack",...,"last_seq":K}`，
+   用 `last_seq` 精确更新本地水位（服务端真正落盘的最大帧号）→ 调 `POST /api/v1/sessions/{id}/end`
+   （可能耗时几十秒触发转写，读超时 120s）→ 成功后清掉本地队列目录；
+5. 上传失败/服务端不可达：本地队列保留，录音页「重试上传待处理队列」按录制时间顺序补传（同一 session 续传）。
+
+常驻通知显示「记录中 mm:ss · 已收 N 帧 · 待上传 M 帧」，并带「停止」按钮；退出 Activity 不影响录音。
+Android 14+ 前台服务类型已在 Manifest 声明（`connectedDevice|dataSync`），需要 `FOREGROUND_SERVICE_CONNECTED_DEVICE` / `FOREGROUND_SERVICE_DATA_SYNC` 权限（已声明）。
+
+---
+
+## 工程结构
+
+```
+app/                        # Gradle 根工程（settings.gradle.kts 在这里）
+├── build.gradle.kts        # 根构建脚本，锁定 AGP 8.7.3 / Kotlin 2.0.21 版本
+├── settings.gradle.kts
+├── gradle.properties
+├── gradle/wrapper/gradle-wrapper.properties   # 仅保留 wrapper 配置（无 gradlew/jar，见下）
+├── ci/
+│   ├── build-apk.yml       # 复制到仓库根 .github/workflows/build-apk.yml
+│   └── check_kt_refs.py    # 静态自检：package/import/manifest 类引用
+├── README.md               # 本文件
+└── app/                    # :app 模块
+    ├── build.gradle.kts    # compileSdk 35 / minSdk 26 / targetSdk 35 / JDK 17
+    ├── proguard-rules.pro
+    └── src/main/
+        ├── AndroidManifest.xml
+        ├── res/...         # strings/themes/drawable（无二进制资源）
+        └── java/com/omilite/app/
+            ├── MainActivity.kt / OmiLiteApp.kt
+            ├── ble/        # OmiBleClient（扫描/GATT/通知）、BleManager（单例+自动重连）
+            ├── audio/      # FrameAssembler（3B 头重组 Opus 帧）
+            ├── core/       # OmiProtocol、SettingsStore、Format、NotificationHelper、AppPermissions
+            ├── storage/    # FrameStore（append-only 帧队列 + meta.json 水位）
+            ├── repo/       # RecordingRepository（服务 ↔ UI 的 StateFlow 桥 + 命令）
+            ├── network/    # BackendClient（REST + WS 上传，OkHttp + org.json）
+            ├── service/    # RecordingService（前台服务、落盘、上传、通知）
+            └── ui/         # AppRoot、theme、screens（5 屏）、components
+```
+
+依赖版本（`app/app/build.gradle.kts`）：AGP 8.7.3、Kotlin 2.0.21、Compose BOM 2024.09.00、
+OkHttp 4.12.0、coroutines 1.8.1、activity-compose 1.9.2；**没有** Gson/Moshi/WorkManager/Room/Navigation，
+JSON 用系统自带 `org.json`，导航用 `when` + `rememberSaveable` 手写。
+
+---
+
+## 构建
+
+### Android Studio（推荐）
+
+1. Android Studio Ladybug 或更新版本，SDK 安装 **Android 15 (API 35)** 与 Build-Tools 35.x，JDK 17（Studio 自带）；
+2. `File → Open` 选择 **`app/` 目录**（注意不是仓库根目录，`settings.gradle.kts` 在 `app/` 下）；
+3. 等 Gradle Sync 完成后，运行配置选 `app`，点 Run / Build → Build APK(s)；
+4. debug APK 产物：`app/app/build/outputs/apk/debug/app-debug.apk`。
+
+### 命令行
+
+需要 **JDK 17** 和 **Gradle 8.9**（与 AGP 8.7.3 匹配）。仓库只保留了 `gradle/wrapper/gradle-wrapper.properties`，
+没有提交 `gradlew` 脚本与 `gradle-wrapper.jar`，所以：
+
+```bash
+cd app
+gradle --version          # 确认是 8.9
+gradle assembleDebug      # 产物 app/build/outputs/apk/debug/app-debug.apk
+```
+
+如果本机没有 Gradle 8.9：
+
+```bash
+# 任选其一
+#   a) 用 sdkman / brew / apt 安装 Gradle 8.9
+#   b) 在 app/ 目录执行 gradle wrapper --gradle-version 8.9 生成包装器（需要本机先有任意 gradle），
+#      之后改用 ./gradlew assembleDebug
+```
+
+Release APK 目前关闭了混淆（`isMinifyEnabled = false`），签名需自行配置 `signingConfigs`。
+
+### CI（GitHub Actions）
+
+仓库根**已内置** `.github/workflows/build-apk.yml`（内容与 `app/ci/build-apk.yml` 一致，另加了一步静态引用检查），
+无需再复制：直接 push 即可触发。
+
+Workflow 在 push / PR / 手动 `workflow_dispatch` 时触发：checkout → Temurin JDK 17 → `gradle/actions/setup-gradle@v4`
+（自动安装 Gradle 8.9 并缓存）→ `working-directory: app` 下执行 `gradle --no-daemon assembleDebug` →
+`upload-artifact` 上传 `**/app-debug.apk`（artifact 名：`omi-lite-debug-apk`）。
+在 Actions 运行页下载 artifact 即可安装。
+
+---
+
+## 安装与首次使用
+
+1. 安装 APK：`adb install -r app-debug.apk`，或把 APK 传到手机后点击安装（需允许「安装未知来源应用」）；
+2. 打开 App → **设备**页点「去授权」，授予「附近的设备」权限（Android 13+ 再授予通知权限）；
+3. 打开吊坠的滑动开关让其广播，点「扫描并连接」；连接成功后设备页显示固件、电量与 `Opus 16 kHz（20）`；
+4. **设置**页填写：
+   - 服务器地址：默认 `http://127.0.0.1:8787/`。注意 **手机上的 `127.0.0.1` 指手机自己**；后端跑在电脑上时请填
+     电脑的局域网 IP，例如 `http://192.168.1.10:8787/`（手机与电脑同一 Wi-Fi，且后端监听 `0.0.0.0`）。
+     App 会自动补 `http://` 和末尾 `/`；
+   - TOKEN：后端 `Authorization: Bearer <TOKEN>` 使用的令牌；
+   - 设备备注（`device_name` 会随 `POST /api/v1/sessions` 发给后端）；
+   - 是否上传（关闭后只落盘本地）；
+   - 点「保存」，再点「测试连接」：成功会显示 `后端状态 ok` 与后端版本；401 表示 TOKEN 不对；
+5. **录音**页点「开始录音」（需已连接、已授权），通知栏出现常驻通知；说话结束点「停止录音」，
+   服务会在后台上传并等后端转写，完成后到「会话」页查看。
+
+---
+
+## 后端契约（App 侧实现摘要）
+
+- 所有 HTTP 请求带 `Authorization: Bearer <TOKEN>`；WebSocket 用 `?token=`；
+- `GET /api/v1/health`、`POST /api/v1/sessions`、`WS /ws/audio?session_id=&token=`、
+  `POST /api/v1/sessions/{id}/end`（读超时 120s）、`GET /api/v1/conversations?limit=50`、
+  `GET /api/v1/conversations/{id}`、`DELETE /api/v1/conversations/{id}`、
+  `POST /api/v1/conversations/{id}/retry`、`GET /api/v1/search?q=`、`POST /api/v1/chat`；
+- 客户端上行帧格式：`2B 小端序号 + Opus 帧字节`；序号为 App 侧重组后的帧序号，每次录音从 0 递增；
+- 结束标记：文本 `{"type":"end"}`；服务端回 `{"type":"ack","frames":N,"frame_count":M,"last_seq":K}`，
+  App 用 `last_seq` 作为「服务端已落盘最大帧号」更新本地水位（保留未确认帧）；
+- 统一错误体 `{"detail":"..."}`。
+
+---
+
+## 常见问题
+
+**扫不到 Omi**
+- 确认吊坠滑动开关已打开、电量充足、手机蓝牙已开启；
+- Android 12+ 必须授予「附近的设备」权限；Android 11 及以下需要位置权限并打开系统定位开关；
+- 已在系统蓝牙设置里配对过也没关系，App 直接通过 GATT 连接，不使用绑定；
+- 设备页底部有 BLE 调试日志（扫描/连接/MTU/服务发现/CCCD 失败原因）。
+
+**连接失败 / 反复断开**
+- 靠近吊坠（<1m），远离 Wi-Fi 2.4G 干扰源；
+- 重连是自动的（录音中每 1s→30s 退避重试），BLE 断开不会让 App 崩溃；
+- MTU 协商失败会自动降级到当前 MTU，不影响收帧（帧由服务端按分片重组协议处理，App 侧只做 3B 头重组）。
+
+**录音页提示未连接**
+开始录音按钮需要「已连接」状态；先去设备页连上。录音中如果断连，服务会自动重连并继续收帧。
+
+**上传失败 / 服务端不可达**
+- 帧不会丢：保留在 `files/pending/<recordingId>/`，磁盘紧张时可在系统设置里清 App 数据（会一并清掉未上传录音）；
+- 恢复网络后在录音页点「重试上传待处理队列」；
+- 401 检查 TOKEN；测试连接通过但上传失败时看通知/录音页的详细错误。
+
+**Android 13+ 看不到通知**
+授予通知权限；即使没有通知权限，前台服务仍会运行（系统限制可能影响可见性），但建议授权。
+
+**127.0.0.1 连不上**
+手机上的回环地址是手机自己；后端在电脑/服务器上时用局域网或公网地址，并确认防火墙放行 8787。
+
+---
+
+## 已知限制（MVP）
+
+- 本地队列只用于上传重试，**没有播放/导出**功能；关闭上传时录音会一直留在 App 私有目录；
+- 设置页没有「清空本地缓存」按钮（可用系统「清除存储」）；
+- 会话页「下拉刷新」用 `NestedScrollConnection` 手写实现，交互较朴素；
+- 搜索/问答（`/search`、`/chat`）与设备重命名等接口已经在 `BackendClient` 中实现，但 MVP 界面暂未接入；
+- 未做单元测试/仪器测试，编译与冒烟验证依赖 CI + 真机。
