@@ -116,7 +116,7 @@ object BleManager {
         recordingMode = true
         notifiedMissingPermission = false
         backoffMs = MIN_BACKOFF_MS
-        audioChannel.clear()
+        drainAudioQueue()
         if (!AppPermissions.hasBlePermissions(appContext)) {
             _state.value = BleState.Error("缺少蓝牙权限，无法录音")
             return
@@ -139,11 +139,18 @@ object BleManager {
 
     /** Drops fragments that were buffered before the recorder started collecting. */
     fun clearAudioQueue() {
-        audioChannel.clear()
+        drainAudioQueue()
     }
 
     fun clearLogs() {
         _logs.value = emptyList()
+    }
+
+    /** Drops anything buffered in the audio channel (Channel has no clear(); drain it instead). */
+    private fun drainAudioQueue() {
+        while (!audioChannel.tryReceive().isFailure) {
+            // Drop the fragment.
+        }
     }
 
     // ---------------------------------------------------------------- internals
