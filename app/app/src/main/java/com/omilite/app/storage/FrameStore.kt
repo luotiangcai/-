@@ -21,15 +21,6 @@ data class PendingStats(val sessions: Int, val frames: Long)
  */
 class FrameStore private constructor(private val dir: File) {
 
-    private companion object {
-        const val FRAMES_FILE = "frames.bin"
-        const val META_FILE = "meta.json"
-        const val HEADER_BYTES = 6
-        const val MAX_FRAME_BYTES = 8192
-        const val META_PERSIST_EVERY = 100
-        const val ACK_PERSIST_INTERVAL_MS = 2_000L
-    }
-
     private val lock = Any()
     private val framesFile = File(dir, FRAMES_FILE)
     private val metaFile = File(dir, META_FILE)
@@ -293,6 +284,13 @@ class FrameStore private constructor(private val dir: File) {
     // ---------------------------------------------------------------- static helpers
 
     companion object {
+
+        private const val FRAMES_FILE = "frames.bin"
+        private const val META_FILE = "meta.json"
+        private const val HEADER_BYTES = 6
+        private const val MAX_FRAME_BYTES = 8192
+        private const val META_PERSIST_EVERY = 100
+        private const val ACK_PERSIST_INTERVAL_MS = 2_000L
 
         fun root(context: Context): File = File(context.filesDir, "pending")
 
