@@ -93,6 +93,55 @@ data class ConversationsPage(
     val nextCursor: String?
 )
 
+/** One day of `GET /api/v1/summary/weekly`: how many recordings and how long. */
+data class DayStat(
+    val date: String,
+    val sessions: Int,
+    val durationMs: Long
+)
+
+/** Todo counters embedded in [WeeklySummary] (all todos, not only this week's). */
+data class TodoStats(
+    val open: Int,
+    val done: Int,
+    val total: Int
+)
+
+/** `GET /api/v1/summary/weekly?days=7&offset_minutes=...` response. */
+data class WeeklySummary(
+    val start: String,
+    val end: String,
+    val sessions: Int,
+    val durationMs: Long,
+    val perDay: List<DayStat>,
+    val todos: TodoStats,
+    val longestTitle: String,
+    val longestDurationMs: Long
+)
+
+/**
+ * One todo item from the `/api/v1/todos` endpoints.
+ *
+ * The backend sends `due_at` / `done_at` / `conversation_id` as JSON null when unset; the parser
+ * turns those into empty strings so the UI never has to handle null.
+ */
+data class TodoItem(
+    val id: String,
+    val text: String,
+    val done: Boolean,
+    val dueAt: String,
+    val createdAt: String,
+    val doneAt: String,
+    val source: String,
+    val conversationId: String
+)
+
+/** `POST /api/v1/todos/extract?days=7` result: how many new todos the backend created. */
+data class ExtractResult(
+    val created: Int,
+    val items: List<TodoItem>
+)
+
 /**
  * Thrown for every backend problem: network failures, non-2xx replies and malformed bodies.
  * [statusCode] is 0 when the request never reached the server.

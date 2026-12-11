@@ -10,6 +10,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
@@ -214,6 +215,55 @@ class BackendClient(baseUrl: String, private val token: String) {
         return ChatAnswer(json.optString("answer", ""), sources)
     }
 
+    // ------------------------------------------------------------------ weekly summary & todos
+
+    /**
+     * Weekly roll-up for the "总结" tab.
+     *
+     * [offsetMinutes] is the local timezone offset in minutes (e.g. 480 for UTC+8); the backend
+     * uses it to decide which calendar days the window covers.
+     */
+    fun summaryWeekly(days: Int = 7, offsetMinutes: Int): WeeklySummary {
+        val json = execute(
+            "GET",
+            "api/v1/summary/weekly?days=$days&offset_minutes=$offsetMinutes",
+            null
+        )
+        return parseWeeklySummary(json)
+    }
+
+    /** Lists todos; [status] is `all`, `open` or `done`. */
+    fun listTodos(status: String = "all"): List<TodoItem> {
+        val json = execute("GET", "api/v1/todos?status=${encodeQuery(status)}", null)
+        return parseTodoItems(json.optJSONArray("items"))
+    }
+
+    fun createTodo(text: String): TodoItem {
+        val json = execute("POST", "api/v1/todos", JSONObject().put("text", text))
+        return parseTodoItem(json)
+    }
+
+    fun setTodoDone(id: String, done: Boolean): TodoItem {
+        val json = execute(
+            "PATCH",
+            "api/v1/todos/${encodePath(id)}",
+            JSONObject().put("done", done)
+        )
+        return parseTodoItem(json)
+    }
+
+    fun deleteTodo(id: String) {
+        // The backend answers {"deleted":true}; execute() already throws on any error.
+        execute("DELETE", "api/v1/todos/${encodePath(id)}", null)
+    }
+
+    /** Asks the backend rule extractor to create todos from the last [days] days of transcripts. */
+    fun extractTodos(days: Int = 7): ExtractResult {
+        val json = execute("POST", "api/v1/todos/extract?days=$days", JSONObject())
+        val items = parseTodoItems(json.optJSONArray("items"))
+        return ExtractResult(created = json.optInt("created", items.size), items = items)
+    }
+
     // ------------------------------------------------------------------ WebSocket audio upload
 
     /**
@@ -270,6 +320,62 @@ class BackendClient(baseUrl: String, private val token: String) {
         error = json.optTextOrEmpty("error"),
         createdAt = json.optString("created_at", "")
     )
+
+    private fun parseWeeklySummary(json: JSONObject): WeeklySummary {
+        val perDay = ArrayList<DayStat>()
+        val perDayArray = json.optJSONArray("per_day")
+        if (perDayArray != null) {
+            for (index in 0 until perDayArray.length()) {
+                val day = perDayArray.optJSONObject(index) ?: continue
+                perDay.add(
+                    DayStat(
+                        date = day.optString("date", ""),
+                        sessions = day.optInt("sessions", 0),
+                        durationMs = day.optLong("duration_ms", 0L)
+                    )
+                )
+            }
+        }
+        val todoCounters = json.optJSONObject("todos")
+        val todos = TodoStats(
+            open = todoCounters?.optInt("open", 0) ?: 0,
+            done = todoCounters?.optInt("done", 0) ?: 0,
+            total = todoCounters?.optInt("total", 0) ?: 0
+        )
+        val longest = json.optJSONObject("longest")
+        return WeeklySummary(
+            start = json.optString("start", ""),
+            end = json.optString("end", ""),
+            sessions = json.optInt("sessions", 0),
+            durationMs = json.optLong("duration_ms", 0L),
+            perDay = perDay,
+            todos = todos,
+            longestTitle = longest?.optTextOrEmpty("title") ?: "",
+            longestDurationMs = longest?.optLong("duration_ms", 0L) ?: 0L
+        )
+    }
+
+    private fun parseTodoItem(json: JSONObject): TodoItem = TodoItem(
+        id = json.optString("id", ""),
+        text = json.optString("text", ""),
+        done = json.optBoolean("done", false),
+        dueAt = json.optTextOrEmpty("due_at"),
+        createdAt = json.optString("created_at", ""),
+        doneAt = json.optTextOrEmpty("done_at"),
+        source = json.optString("source", ""),
+        conversationId = json.optTextOrEmpty("conversation_id")
+    )
+
+    private fun parseTodoItems(array: JSONArray?): List<TodoItem> {
+        val items = ArrayList<TodoItem>()
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                items.add(parseTodoItem(item))
+            }
+        }
+        return items
+    }
 
     private fun execute(
         method: String,
