@@ -58,6 +58,18 @@ CREATE TABLE IF NOT EXISTS segments (
 );
 CREATE INDEX IF NOT EXISTS idx_segments_conversation ON segments(conversation_id, seq);
 
+CREATE TABLE IF NOT EXISTS todos (
+    id TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    conversation_id TEXT,
+    due_at TEXT,
+    created_at TEXT NOT NULL,
+    done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_todos_done ON todos(done, created_at);
+
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL DEFAULT 'process_session',
@@ -226,12 +238,24 @@ class Database:
         data["segments"] = [dict(s) for s in segments]
         return data
 
-    def list_conversations(self, limit: int = 50) -> list[dict]:
+    def list_conversations(
+        self, limit: int = 50, since: str | None = None, until: str | None = None
+    ) -> list[dict]:
+        clauses = []
+        params: list = []
+        if since:
+            clauses.append("started_at >= ?")
+            params.append(since)
+        if until:
+            clauses.append("started_at < ?")
+            params.append(until)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(limit)
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT id, session_id, title, summary, started_at, duration_ms, status, error, created_at "
-                "FROM conversations ORDER BY started_at DESC, id DESC LIMIT ?",
-                (limit,),
+                "FROM conversations" + where + " ORDER BY started_at DESC, id DESC LIMIT ?",
+                tuple(params),
             ).fetchall()
         return [self._conversation_row(r) for r in rows]
 
@@ -380,7 +404,151 @@ class Database:
         with self.connect() as conn:
             conn.execute("UPDATE sessions SET audio_purged=1 WHERE id=?", (session_id,))
 
+    # ---------- todos ----------
+    def create_todo(
+        self,
+        text: str,
+        source: str = "manual",
+        conversation_id: str | None = None,
+        due_at: str | None = None,
+    ) -> dict:
+        todo_id = new_id()
+        created_at = utcnow()
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO todos(id, text, done, source, conversation_id, due_at, created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (todo_id, text.strip(), 0, source, conversation_id, due_at, created_at),
+            )
+        return self.get_todo(todo_id) or {}
+
+    def get_todo(self, todo_id: str) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM todos WHERE id=?", (todo_id,)).fetchone()
+        return self._todo_row(row) if row else None
+
+    def list_todos(self, status: str = "all", limit: int = 200) -> list[dict]:
+        clause = ""
+        if status == "open":
+            clause = " WHERE done=0"
+        elif status == "done":
+            clause = " WHERE done=1"
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM todos" + clause + " ORDER BY done ASC, created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [self._todo_row(r) for r in rows]
+
+    def set_todo_done(self, todo_id: str, done: bool) -> dict | None:
+        with self.connect() as conn:
+            if done:
+                conn.execute(
+                    "UPDATE todos SET done=1, done_at=? WHERE id=?", (utcnow(), todo_id)
+                )
+            else:
+                conn.execute(
+                    "UPDATE todos SET done=0, done_at=NULL WHERE id=?", (todo_id,)
+                )
+        return self.get_todo(todo_id)
+
+    def delete_todo(self, todo_id: str) -> bool:
+        with self.connect() as conn:
+            cursor = conn.execute("DELETE FROM todos WHERE id=?", (todo_id,))
+            return cursor.rowcount > 0
+
+    def todo_stats(self) -> dict:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total, "
+                "SUM(CASE WHEN done=0 THEN 1 ELSE 0 END) AS open_count, "
+                "SUM(CASE WHEN done=1 THEN 1 ELSE 0 END) AS done_count FROM todos"
+            ).fetchone()
+        return {
+            "open": int(row["open_count"] or 0),
+            "done": int(row["done_count"] or 0),
+            "total": int(row["total"] or 0),
+        }
+
+    def recent_segment_texts(self, days: int = 7, limit: int = 500) -> list[str]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat(
+            timespec="seconds"
+        )
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT s.text FROM segments s JOIN conversations c ON c.id = s.conversation_id "
+                "WHERE c.started_at >= ? ORDER BY c.started_at DESC, s.seq ASC LIMIT ?",
+                (cutoff, limit),
+            ).fetchall()
+        return [row["text"] for row in rows if row["text"]]
+
+    def todo_text_exists(self, text: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT 1 FROM todos WHERE text=?", (text,)).fetchone()
+        return row is not None
+
+    # ---------- weekly summary ----------
+    def weekly_summary(self, days: int = 7, offset_minutes: int = 0) -> dict:
+        days = max(1, min(int(days), 31))
+        tz = timezone(timedelta(minutes=int(offset_minutes)))
+        now_local = datetime.now(tz)
+        end_local = datetime.combine(
+            now_local.date() + timedelta(days=1), datetime.min.time(), tzinfo=tz
+        )
+        start_local = end_local - timedelta(days=days)
+        start_utc = start_local.astimezone(timezone.utc).isoformat(timespec="seconds")
+        end_utc = end_local.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT title, started_at, duration_ms, status FROM conversations "
+                "WHERE started_at >= ? AND started_at < ? ORDER BY started_at ASC",
+                (start_utc, end_utc),
+            ).fetchall()
+
+        per_day_map = {
+            (start_local + timedelta(days=index)).date().isoformat(): {"sessions": 0, "duration_ms": 0}
+            for index in range(days)
+        }
+        total_duration = 0
+        longest = None
+        for row in rows:
+            try:
+                local_dt = datetime.fromisoformat(row["started_at"]).astimezone(tz)
+            except (ValueError, TypeError):
+                continue
+            day_key = local_dt.date().isoformat()
+            if day_key in per_day_map:
+                per_day_map[day_key]["sessions"] += 1
+                per_day_map[day_key]["duration_ms"] += int(row["duration_ms"] or 0)
+            duration = int(row["duration_ms"] or 0)
+            total_duration += duration
+            if longest is None or duration > int(longest["duration_ms"] or 0):
+                longest = row
+
+        return {
+            "start": start_local.isoformat(timespec="seconds"),
+            "end": end_local.isoformat(timespec="seconds"),
+            "sessions": len(rows),
+            "duration_ms": total_duration,
+            "per_day": [
+                {"date": day, "sessions": value["sessions"], "duration_ms": value["duration_ms"]}
+                for day, value in per_day_map.items()
+            ],
+            "todos": self.todo_stats(),
+            "longest": {
+                "title": (longest["title"] if longest else ""),
+                "duration_ms": int(longest["duration_ms"] or 0) if longest else 0,
+            },
+        }
+
     # ---------- helpers ----------
+    @staticmethod
+    def _todo_row(row: sqlite3.Row) -> dict:
+        data = dict(row)
+        data["done"] = bool(data.get("done"))
+        return data
+
     @staticmethod
     def _conversation_row(row: sqlite3.Row) -> dict:
         data = dict(row)

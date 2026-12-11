@@ -169,6 +169,10 @@ class Pipeline:
                 status="done",
                 error=None,
             )
+            for item in meta.get("action_items") or []:
+                text = str(item).strip()
+                if text and not self.db.todo_text_exists(text):
+                    self.db.create_todo(text, source="ai", conversation_id=conversation_id)
             self.db.mark_session(session_id, "done", duration_ms=duration_ms)
             self.db.update_job(job_id, "done")
             logger.info(

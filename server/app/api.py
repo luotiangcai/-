@@ -18,6 +18,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from .auth import check_ws_token, require_auth
+from .todo_extract import extract_todo_candidates
 
 logger = logging.getLogger("omi.api")
 
@@ -32,6 +33,15 @@ class SessionCreate(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+
+
+class TodoCreate(BaseModel):
+    text: str = Field(min_length=1, max_length=200)
+    due_at: str | None = None
+
+
+class TodoUpdate(BaseModel):
+    done: bool
 
 
 # ----------------------------- 基建 -----------------------------
@@ -72,9 +82,12 @@ async def end_session(request: Request, session_id: str) -> dict[str, Any]:
 # ----------------------------- 会话列表 / 详情 -----------------------------
 @router.get("/conversations")
 def list_conversations(
-    request: Request, limit: int = Query(default=50, ge=1, le=200)
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=500),
+    since: str | None = Query(default=None),
+    until: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    items = request.app.state.db.list_conversations(limit)
+    items = request.app.state.db.list_conversations(limit, since=since, until=until)
     return {"items": items, "next_cursor": None}
 
 
@@ -108,6 +121,61 @@ async def retry_conversation(request: Request, conversation_id: str) -> dict[str
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {"status": updated["status"] if updated else "failed"}
+
+
+# ----------------------------- 待办 -----------------------------
+@router.get("/todos")
+def list_todos(
+    request: Request,
+    status: str = Query(default="all", pattern="^(all|open|done)$"),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, Any]:
+    return {"items": request.app.state.db.list_todos(status, limit)}
+
+
+@router.post("/todos")
+def create_todo(request: Request, body: TodoCreate) -> dict[str, Any]:
+    return request.app.state.db.create_todo(body.text, source="manual", due_at=body.due_at)
+
+
+@router.patch("/todos/{todo_id}")
+def update_todo(request: Request, todo_id: str, body: TodoUpdate) -> dict[str, Any]:
+    todo = request.app.state.db.set_todo_done(todo_id, body.done)
+    if todo is None:
+        raise HTTPException(status_code=404, detail="todo not found")
+    return todo
+
+
+@router.delete("/todos/{todo_id}")
+def delete_todo(request: Request, todo_id: str) -> dict[str, Any]:
+    if not request.app.state.db.delete_todo(todo_id):
+        raise HTTPException(status_code=404, detail="todo not found")
+    return {"deleted": True}
+
+
+@router.post("/todos/extract")
+def extract_todos(
+    request: Request, days: int = Query(default=7, ge=1, le=90)
+) -> dict[str, Any]:
+    state = request.app.state
+    texts = state.db.recent_segment_texts(days)
+    candidates = extract_todo_candidates(texts)
+    created: list[dict] = []
+    for candidate in candidates:
+        if state.db.todo_text_exists(candidate):
+            continue
+        created.append(state.db.create_todo(candidate, source="rule"))
+    return {"created": len(created), "items": created}
+
+
+# ----------------------------- 总结 / 统计 -----------------------------
+@router.get("/summary/weekly")
+def weekly_summary(
+    request: Request,
+    days: int = Query(default=7, ge=1, le=31),
+    offset_minutes: int = Query(default=0, ge=-720, le=840),
+) -> dict[str, Any]:
+    return request.app.state.db.weekly_summary(days=days, offset_minutes=offset_minutes)
 
 
 # ----------------------------- 搜索 / 问答 -----------------------------

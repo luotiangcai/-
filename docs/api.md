@@ -96,6 +96,43 @@ WebSocket 用查询参数：`?token=<SERVER_TOKEN>`。
 
 未配置 LLM 时返回检索到的原文片段。
 
+## 记录（时间线）与总结 v2
+
+### `GET /api/v1/conversations?limit=200&since=ISO&until=ISO`
+
+在原参数基础上支持按 UTC 时间范围过滤（`started_at >= since`、`< until`），App 的「记录」页用它拉取近几个月数据后按本地日期分组。
+
+### `GET /api/v1/summary/weekly?days=7&offset_minutes=480`
+
+`offset_minutes` 是本地时区偏移（东八区 480），后端按它切分自然日。
+
+```json
+{
+  "start": "2026-12-06T00:00:00+08:00",
+  "end": "2026-12-13T00:00:00+08:00",
+  "sessions": 12,
+  "duration_ms": 540000,
+  "per_day": [{"date": "2026-12-06", "sessions": 0, "duration_ms": 0}, "...共 days 项"],
+  "todos": {"open": 3, "done": 5, "total": 8},
+  "longest": {"title": "周会", "duration_ms": 180000}
+}
+```
+
+### 待办
+
+- `GET /api/v1/todos?status=all|open|done&limit=200` → `{"items":[todo...]}`
+- `POST /api/v1/todos` body `{"text":"买牛奶"}` → todo
+- `PATCH /api/v1/todos/{id}` body `{"done":true}` → todo（完成时间自动记录）
+- `DELETE /api/v1/todos/{id}` → `{"deleted":true}`
+- `POST /api/v1/todos/extract?days=7` → `{"created":N,"items":[todo...]}`（**无大模型时的规则提取**：从最近转写里找「动作词 + 时间线索」的句子；配置 LLM 后会自动写入更准的待办）
+
+todo JSON：
+
+```json
+{"id":"uuid","text":"周五前发纪要","done":false,"due_at":null,
+ "created_at":"...","done_at":null,"source":"manual|ai|rule","conversation_id":"uuid|null"}
+```
+
 ### `GET /api/v1/devices` / `GET /api/v1/jobs` / `POST /api/v1/jobs/{id}/retry`
 
 调试与运维用：设备最后在线时间、后台任务状态、失败任务重试。
