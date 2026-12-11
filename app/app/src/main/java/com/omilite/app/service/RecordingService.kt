@@ -347,9 +347,9 @@ class RecordingService : Service() {
                     null
                 }
                 val detail = if (ended != null && ended.status == "failed") {
-                    "上传完成，但服务端转写失败，可在「会话」页重试"
+                    "上传完成，但服务端转写失败，可在「记录」页打开详情重试"
                 } else {
-                    "录音已上传，可在「会话」页查看"
+                    "录音已上传，可在「记录」页查看"
                 }
                 RecordingRepository.onUploadState(UploadState.COMPLETE, detail)
                 try {

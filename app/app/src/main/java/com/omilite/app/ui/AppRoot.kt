@@ -6,9 +6,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -22,26 +23,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.omilite.app.ui.screens.ConversationDetailScreen
-import com.omilite.app.ui.screens.ConversationsScreen
 import com.omilite.app.ui.screens.DeviceScreen
 import com.omilite.app.ui.screens.RecordScreen
 import com.omilite.app.ui.screens.SettingsScreen
+import com.omilite.app.ui.screens.SummaryScreen
+import com.omilite.app.ui.screens.TimelineScreen
 
 private data class RootTab(val label: String, val icon: ImageVector)
 
 private val rootTabs: List<RootTab> = listOf(
     RootTab("设备", Icons.Filled.Home),
     RootTab("录音", Icons.Filled.PlayArrow),
-    RootTab("会话", Icons.Filled.Menu),
+    RootTab("记录", Icons.Filled.List),
+    RootTab("总结", Icons.Filled.Star),
     RootTab("设置", Icons.Filled.Settings)
 )
 
 /**
  * Single-activity Compose root.
  *
- * Navigation is deliberately hand rolled (no navigation-compose dependency): the app only has four
- * tabs plus a conversation detail sheet, so a `when` on the selected tab and a nullable conversation
- * id is enough. The system back button closes the detail view before it leaves the activity.
+ * Navigation is deliberately hand rolled (no navigation-compose dependency): the app only has five
+ * tabs plus a conversation detail screen, so a `when` on the selected tab and a nullable
+ * conversation id is enough. The system back button closes the detail view before it leaves the
+ * activity.
  */
 @Composable
 fun AppRoot() {
@@ -78,7 +82,8 @@ fun AppRoot() {
                 when (selectedTab) {
                     0 -> DeviceScreen()
                     1 -> RecordScreen()
-                    2 -> ConversationsScreen(onOpenConversation = { id -> conversationId = id })
+                    2 -> TimelineScreen(onOpenConversation = { id -> conversationId = id })
+                    3 -> SummaryScreen(onOpenConversation = { id -> conversationId = id })
                     else -> SettingsScreen()
                 }
             }

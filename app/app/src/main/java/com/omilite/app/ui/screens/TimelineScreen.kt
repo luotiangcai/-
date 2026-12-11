@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +37,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -46,32 +49,41 @@ import com.omilite.app.ui.components.EmptyHint
 import com.omilite.app.ui.components.ScreenHeader
 import com.omilite.app.ui.components.StatusBanner
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 /**
- * Conversations tab: list of transcribed conversations.
+ * "记录" tab: one day of the recording timeline.
  *
- * - initial load on first composition,
- * - pull-to-refresh implemented with a plain stable [NestedScrollConnection] (no experimental
- *   Material3 pull-refresh API, so the project compiles against the pinned Compose BOM without
- *   opt-ins),
- * - while any conversation is still processing, the list is polled every 3 seconds.
+ * The whole list is fetched once with `GET /api/v1/conversations?limit=200`; switching the day only
+ * re-filters it locally, while the refresh button (or a pull-down) re-fetches from the backend. The
+ * backend timestamps are converted to the device timezone and grouped by local calendar day.
  */
 @Composable
-fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
+fun TimelineScreen(onOpenConversation: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val thresholdPx = with(density) { 64.dp.toPx() }
 
     var items by remember { mutableStateOf<List<ConversationSummary>>(emptyList()) }
+    val today = LocalDate.now()
+    // Epoch day keeps the selection stable across tab switches and configuration changes.
+    var selectedEpochDay by rememberSaveable { mutableStateOf(today.toEpochDay()) }
+    val selectedDate = LocalDate.ofEpochDay(selectedEpochDay)
+
     var loading by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var loadedOnce by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf("") }
-    var needsPolling by remember { mutableStateOf(false) }
     var pullOffset by remember { mutableStateOf(0f) }
 
     fun reload(showRefreshIndicator: Boolean) {
@@ -85,20 +97,17 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
             val client = BackendClient.fromSettings()
             if (client == null) {
                 errorText = "请先在「设置」页填写服务器地址和 TOKEN"
-                needsPolling = false
                 loading = false
                 refreshing = false
                 loadedOnce = true
                 return@launch
             }
             try {
-                val page = withContext(Dispatchers.IO) { client.listConversations(50) }
+                val page = withContext(Dispatchers.IO) { client.listConversations(200) }
                 items = page.items
                 errorText = ""
-                needsPolling = page.items.any { it.isProcessing }
             } catch (e: Exception) {
-                errorText = e.message ?: "加载会话失败"
-                needsPolling = false
+                errorText = e.message ?: "加载记录失败"
             } finally {
                 loading = false
                 refreshing = false
@@ -111,13 +120,10 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
         reload(false)
     }
 
-    // Poll while the backend is still transcribing something.
-    LaunchedEffect(needsPolling) {
-        while (needsPolling) {
-            delay(3_000L)
-            reload(false)
-        }
-    }
+    // Parsing/grouping is only redone when the fetched list changes, not when the day changes.
+    val entriesByDate = remember(items) { groupTimelineEntries(items) }
+    val dayEntries = entriesByDate[selectedDate].orEmpty()
+    val dayDurationMs = dayEntries.fold(0L) { total, entry -> total + entry.item.durationMs }
 
     val nestedScrollConnection = remember(thresholdPx) {
         object : NestedScrollConnection {
@@ -155,7 +161,37 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection)) {
-        ScreenHeader("会话", "后端转写结果；处理中的会话每 3 秒自动刷新")
+        ScreenHeader("记录", "按天回看录音时间线；点一条进入详情")
+
+        // Day switcher: ◀  12月12日 周五  ▶ with a "今天" shortcut. Never navigates into the future.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { selectedEpochDay -= 1L }) {
+                Text("◀")
+            }
+            Text(
+                text = selectedDate.format(timelineDateFormatter) + " " +
+                    timelineWeekdayLabel(selectedDate.dayOfWeek),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = { selectedEpochDay += 1L },
+                enabled = selectedDate < today
+            ) {
+                Text("▶")
+            }
+            TextButton(
+                onClick = { selectedEpochDay = today.toEpochDay() },
+                enabled = selectedDate != today
+            ) {
+                Text("今天")
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -163,7 +199,11 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (loadedOnce) "共 ${items.size} 条" else "加载中…",
+                text = if (loadedOnce) {
+                    "共 ${dayEntries.size} 段记录 · ${timelineMinutesText(dayDurationMs)}"
+                } else {
+                    "加载中…"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -198,8 +238,11 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
         }
 
         if (errorText.isNotBlank()) {
-            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 StatusBanner(errorText, BannerTone.ERROR)
+                TextButton(onClick = { reload(true) }, enabled = !loading) {
+                    Text("重试")
+                }
             }
         }
 
@@ -212,8 +255,8 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
                     CircularProgressIndicator()
                 }
             }
-            items.isEmpty() -> {
-                EmptyHint("还没有会话记录。\n先到「录音」页录一段，上传并转写后会出现在这里。")
+            dayEntries.isEmpty() -> {
+                EmptyHint("这一天还没有记录。\n先去「录音」页录一段，转写完成后会出现在这里。")
             }
             else -> {
                 LazyColumn(
@@ -222,8 +265,8 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(items) { item ->
-                        ConversationCard(item = item, onClick = { onOpenConversation(item.id) })
+                    items(dayEntries) { entry ->
+                        TimelineCard(entry = entry, onClick = { onOpenConversation(entry.item.id) })
                     }
                     item {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -234,41 +277,33 @@ fun ConversationsScreen(onOpenConversation: (String) -> Unit) {
     }
 }
 
+/** One conversation placed on a local calendar day; [dateTime] is used for ascending sort. */
+private data class TimelineEntry(
+    val date: LocalDate,
+    val dateTime: LocalDateTime,
+    val item: ConversationSummary
+)
+
+private val timelineDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
+private val timelineTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val timelineWeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
 @Composable
-private fun ConversationCard(item: ConversationSummary, onClick: () -> Unit) {
+private fun TimelineCard(entry: TimelineEntry, onClick: () -> Unit) {
+    val item = entry.item
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Column(modifier = Modifier.width(56.dp)) {
                 Text(
-                    text = item.title.ifBlank { "未命名会话" },
+                    text = entry.dateTime.format(timelineTimeFormatter),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = statusLabel(item.status),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor(item)
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = Format.time(item.startedAt.ifBlank { item.createdAt }),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.primary
                 )
                 if (item.durationMs > 0L) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = Format.duration(item.durationMs),
                         style = MaterialTheme.typography.bodySmall,
@@ -276,43 +311,86 @@ private fun ConversationCard(item: ConversationSummary, onClick: () -> Unit) {
                     )
                 }
             }
-            if (item.summary.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
+                    text = item.title.ifBlank { "未命名录音" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-            if (item.hasFailed && item.error.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "错误：${item.error}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (item.summary.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = item.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val status = timelineStatusLabel(item.status)
+                if (status.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.hasFailed) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
+                    )
+                }
             }
         }
     }
 }
 
-private fun statusLabel(status: String): String = when (status) {
-    "done" -> "已完成"
-    "processing" -> "转写中"
-    "pending" -> "排队中"
-    "failed", "error" -> "失败"
-    "" -> "未知"
-    else -> status
+/**
+ * Parses a backend timestamp into the device timezone (offset-aware first, then the usual
+ * fallbacks) and groups the conversations by local calendar day, ascending by time.
+ */
+private fun groupTimelineEntries(
+    items: List<ConversationSummary>
+): Map<LocalDate, List<TimelineEntry>> {
+    val entries = ArrayList<TimelineEntry>(items.size)
+    items.forEach { item ->
+        val stamp = parseTimelineStamp(item.startedAt.ifBlank { item.createdAt }) ?: return@forEach
+        entries.add(TimelineEntry(stamp.toLocalDate(), stamp.toLocalDateTime(), item))
+    }
+    return entries.sortedBy { it.dateTime }.groupBy { it.date }
 }
 
-@Composable
-private fun statusColor(item: ConversationSummary) = when {
-    item.hasFailed -> MaterialTheme.colorScheme.error
-    item.isProcessing -> MaterialTheme.colorScheme.tertiary
-    item.status == "done" -> MaterialTheme.colorScheme.primary
-    else -> MaterialTheme.colorScheme.onSurfaceVariant
+private fun parseTimelineStamp(iso: String): ZonedDateTime? {
+    if (iso.isBlank()) return null
+    return try {
+        OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault())
+    } catch (e: Exception) {
+        try {
+            Instant.parse(iso).atZone(ZoneId.systemDefault())
+        } catch (e2: Exception) {
+            try {
+                LocalDateTime.parse(iso).atZone(ZoneId.systemDefault())
+            } catch (e3: Exception) {
+                null
+            }
+        }
+    }
+}
+
+private fun timelineWeekdayLabel(day: DayOfWeek): String = timelineWeekdayLabels[day.value - 1]
+
+/** "共 N 段记录 · X 分钟"; sub-minute totals still count as one minute for readability. */
+private fun timelineMinutesText(ms: Long): String {
+    if (ms <= 0L) return "0 分钟"
+    val minutes = ((ms + 30_000L) / 60_000L).coerceAtLeast(1L)
+    return "$minutes 分钟"
+}
+
+private fun timelineStatusLabel(status: String): String = when (status) {
+    "processing", "transcribing", "pending" -> "处理中"
+    "failed", "error" -> "失败"
+    else -> ""
 }

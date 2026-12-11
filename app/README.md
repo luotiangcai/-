@@ -16,7 +16,8 @@
 | --- | --- |
 | 设备 | 扫描/连接 Omi（按名称 `Omi` 或音频服务 UUID 匹配）、显示固件/型号/电量/音频编码、权限状态与「去授权」、BLE 调试日志 |
 | 录音 | 开始/停止前台录音服务；显示录音时长、已收帧数、丢包数、丢弃帧、待上传帧；重试本地待上传队列 |
-| 会话 | 拉取 `GET /api/v1/conversations`，下拉刷新，`processing` 会话每 3 秒自动轮询，点进详情 |
+| 记录 | 每日时间线：`◀ 日期 ▶` 切换 +「今天」、当天概览（共 N 段记录 · X 分钟）、按时间升序的条目（时刻/时长/标题/单行摘要/处理中·失败状态），点条目进入详情；切日期只做本地过滤，右上角或下拉重新拉取 `GET /api/v1/conversations?limit=200` |
+| 总结 | 本周概览（录音次数/总时长/待办未完成 + Compose `Canvas` 绘制的 7 天时长柱状图，今天高亮）；待办增删改（勾选/删除乐观更新、失败回滚并提示）、`OutlinedTextField` 添加待办、「从最近 7 天录音提取待办」 |
 | 详情 | 标题/时间/状态/摘要/待办/分段转写（`[mm:ss] text`）；删除；失败时「重试」 |
 | 设置 | 服务器地址、TOKEN、设备备注、是否上传；保存 +「测试连接」(`/health`)；显示 App 构建版本与后端版本 |
 
@@ -66,7 +67,7 @@ app/                        # Gradle 根工程（settings.gradle.kts 在这里�
             ├── repo/       # RecordingRepository（服务 ↔ UI 的 StateFlow 桥 + 命令）
             ├── network/    # BackendClient（REST + WS 上传，OkHttp + org.json）
             ├── service/    # RecordingService（前台服务、落盘、上传、通知）
-            └── ui/         # AppRoot、theme、screens（5 屏）、components
+            └── ui/         # AppRoot、theme、screens（设备/录音/记录/总结/设置 + 详情）、components
 ```
 
 依赖版本（`app/app/build.gradle.kts`）：AGP 8.7.3、Kotlin 2.0.21、Compose BOM 2024.09.00、
@@ -132,7 +133,7 @@ Workflow 在 push / PR / 手动 `workflow_dispatch` 时触发：checkout → Tem
    - 是否上传（关闭后只落盘本地）；
    - 点「保存」，再点「测试连接」：成功会显示 `后端状态 ok` 与后端版本；401 表示 TOKEN 不对；
 5. **录音**页点「开始录音」（需已连接、已授权），通知栏出现常驻通知；说话结束点「停止录音」，
-   服务会在后台上传并等后端转写，完成后到「会话」页查看。
+   服务会在后台上传并等后端转写，完成后到「记录」页按天查看，或在「总结」页看本周统计与待办。
 
 ---
 
@@ -143,6 +144,13 @@ Workflow 在 push / PR / 手动 `workflow_dispatch` 时触发：checkout → Tem
   `POST /api/v1/sessions/{id}/end`（读超时 120s）、`GET /api/v1/conversations?limit=50`、
   `GET /api/v1/conversations/{id}`、`DELETE /api/v1/conversations/{id}`、
   `POST /api/v1/conversations/{id}/retry`、`GET /api/v1/search?q=`、`POST /api/v1/chat`；
+- v2 新增（App 已对接，后端 snake_case）：
+  `GET /api/v1/summary/weekly?days=7&offset_minutes=480`（周报：`start`/`end`/`sessions`/`duration_ms`/
+  `per_day[]`/`todos{open,done,total}`/`longest{title,duration_ms}`，`offset_minutes` 为设备本地时区偏移）、
+  `GET /api/v1/todos?status=all|open|done`、`POST /api/v1/todos`（body `{"text":"..."}`）、
+  `PATCH /api/v1/todos/{id}`（body `{"done":true|false}`）、`DELETE /api/v1/todos/{id}`（`{"deleted":true}`）、
+  `POST /api/v1/todos/extract?days=7`（`{"created":N,"items":[...]}`，可能为 0）；
+  `conversations` 列表保持兼容（时间线条目字段：`id/session_id/title/summary/started_at/duration_ms/status/error/created_at`）；
 - 客户端上行帧格式：`2B 小端序号 + Opus 帧字节`；序号为 App 侧重组后的帧序号，每次录音从 0 递增；
 - 结束标记：文本 `{"type":"end"}`；服务端回 `{"type":"ack","frames":N,"frame_count":M,"last_seq":K}`，
   App 用 `last_seq` 作为「服务端已落盘最大帧号」更新本地水位（保留未确认帧）；
@@ -183,6 +191,12 @@ Workflow 在 push / PR / 手动 `workflow_dispatch` 时触发：checkout → Tem
 
 - 本地队列只用于上传重试，**没有播放/导出**功能；关闭上传时录音会一直留在 App 私有目录；
 - 设置页没有「清空本地缓存」按钮（可用系统「清除存储」）；
-- 会话页「下拉刷新」用 `NestedScrollConnection` 手写实现，交互较朴素；
+- 记录页「下拉刷新」用 `NestedScrollConnection` 手写实现，交互较朴素；时间线一次性拉取最近 200 条，
+  更早的记录需要后端分页/时间过滤（后端已支持 `since`/`until`，App 暂未接入）；
+- 总结页的 7 天柱状图用 Compose `Canvas` 手绘，没有坐标轴/数值刻度；周报时间窗由后端按
+  `offset_minutes` 计算，App 不缓存历史周；
+- 待办的勾选/删除是乐观更新：失败会回滚并弹 `StatusBanner`，但同一时刻只允许一个待办操作；
+- 旧的「会话」列表页（`ui/screens/ConversationsScreen.kt`）已从底部页签移除，文件暂时保留未引用；
 - 搜索/问答（`/search`、`/chat`）与设备重命名等接口已经在 `BackendClient` 中实现，但 MVP 界面暂未接入；
-- 未做单元测试/仪器测试，编译与冒烟验证依赖 CI + 真机。
+- 未做单元测试/仪器测试，编译与冒烟验证依赖 CI + 真机；v2 新增的「记录/总结」页同样**未经本机编译验证**
+  （开发环境无 Android SDK），首次 CI 构建如报错请把日志反馈给 App 负责人。
