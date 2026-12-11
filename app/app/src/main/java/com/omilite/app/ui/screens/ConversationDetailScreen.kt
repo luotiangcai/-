@@ -210,8 +210,11 @@ fun ConversationDetailScreen(conversationId: String, onBack: () -> Unit) {
                     }
                     Spacer(modifier = Modifier.size(12.dp))
 
-                    if (currentDetail.error.isNotBlank()) {
-                        StatusBanner("服务端错误：${currentDetail.error}", BannerTone.ERROR)
+                    if (currentDetail.hasFailed) {
+                        StatusBanner(
+                            "转写失败：${currentDetail.error.ifBlank { "未知原因，可在右上角刷新后重试" }}",
+                            BannerTone.ERROR
+                        )
                         Spacer(modifier = Modifier.size(12.dp))
                     }
 

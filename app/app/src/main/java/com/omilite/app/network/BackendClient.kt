@@ -252,6 +252,13 @@ class BackendClient(baseUrl: String, private val token: String) {
 
     // ------------------------------------------------------------------ internals
 
+    /** Android org.json turns JSON null into the string "null"; treat it as empty. */
+    private fun JSONObject.optTextOrEmpty(key: String): String {
+        if (!has(key) || isNull(key)) return ""
+        val value = optString(key, "")
+        return if (value == "null") "" else value
+    }
+
     private fun parseSummary(json: JSONObject): ConversationSummary = ConversationSummary(
         id = json.optString("id", ""),
         sessionId = json.optString("session_id", ""),
@@ -260,7 +267,7 @@ class BackendClient(baseUrl: String, private val token: String) {
         startedAt = json.optString("started_at", ""),
         durationMs = json.optLong("duration_ms", 0L),
         status = json.optString("status", ""),
-        error = json.optString("error", ""),
+        error = json.optTextOrEmpty("error"),
         createdAt = json.optString("created_at", "")
     )
 
