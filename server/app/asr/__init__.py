@@ -13,7 +13,10 @@ def build_asr(settings: Settings) -> ASRBase:
         return MockASR(settings.asr_mock_text)
     if provider == "whisper_cpp":
         return WhisperCppASR(
-            settings.whisper_cpp_bin, settings.whisper_cpp_model, settings.whisper_cpp_threads
+            settings.whisper_cpp_bin,
+            settings.whisper_cpp_model,
+            settings.whisper_cpp_threads,
+            prompt=settings.whisper_cpp_prompt,
         )
     if provider in {"openai", "openai_compatible", "openai-compatible"}:
         return OpenAICompatibleASR(

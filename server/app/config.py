@@ -40,6 +40,7 @@ class Settings:
     whisper_cpp_bin: str = "whisper-cli"
     whisper_cpp_model: str = ""
     whisper_cpp_threads: int = 2
+    whisper_cpp_prompt: str = ""
     asr_openai_base_url: str = ""
     asr_openai_api_key: str = ""
     asr_openai_model: str = "whisper-1"
@@ -76,6 +77,7 @@ class Settings:
             whisper_cpp_bin=_env("WHISPER_CPP_BIN", "whisper-cli"),
             whisper_cpp_model=_env("WHISPER_CPP_MODEL", ""),
             whisper_cpp_threads=_env_int("WHISPER_CPP_THREADS", 2),
+            whisper_cpp_prompt=_env("WHISPER_CPP_PROMPT", ""),
             asr_openai_base_url=_env("ASR_OPENAI_BASE_URL").rstrip("/"),
             asr_openai_api_key=_env("ASR_OPENAI_API_KEY"),
             asr_openai_model=_env("ASR_OPENAI_MODEL", "whisper-1"),

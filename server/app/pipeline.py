@@ -7,13 +7,12 @@ import threading
 from pathlib import Path
 
 from .asr import ASRBase
-from .audio import OpusDecoder, pcm_duration_ms, pcm_slice
+from .audio import OpusDecoder, normalize_pcm, pcm_duration_ms
 from .config import Settings
 from .db import Database, utcnow
 from .frames import append_frames as store_frames
 from .frames import iter_frames
 from .llm import LLMClient
-from .vad import detect_segments
 
 logger = logging.getLogger("omi.pipeline")
 
@@ -145,20 +144,20 @@ class Pipeline:
             )
             self.db.update_conversation(conversation_id, duration_ms=duration_ms)
 
-            segments = detect_segments(pcm_bytes)
+            # 音量偏小的录音先放大到合适电平，再整段交给 ASR（whisper 自带时间戳分段）
+            pcm_for_asr = normalize_pcm(pcm_bytes)
+            segments = self.asr.transcribe_segments(pcm_for_asr, self.settings.language)
             texts: list[str] = []
             seq = 0
-            for start_ms, end_ms in segments:
-                chunk = pcm_slice(pcm_bytes, start_ms, end_ms)
-                try:
-                    text = self.asr.transcribe(chunk, self.settings.language)
-                except Exception as exc:  # noqa: BLE001 - 单段失败继续，最后整体报错
-                    logger.warning("转写片段 %s-%sms 失败: %s", start_ms, end_ms, exc)
-                    text = ""
-                if text:
-                    self.db.add_segment(conversation_id, seq, start_ms, end_ms, text)
-                    texts.append(text)
-                    seq += 1
+            for segment in segments:
+                text = _normalize_text(segment.get("text") or "", self.settings.language)
+                if not text:
+                    continue
+                start_ms = int(segment.get("start_ms") or 0)
+                end_ms = max(start_ms, int(segment.get("end_ms") or start_ms))
+                self.db.add_segment(conversation_id, seq, start_ms, end_ms, text)
+                texts.append(text)
+                seq += 1
 
             transcript = "\n".join(texts).strip()
             meta = self.llm.summarize(transcript)
@@ -217,3 +216,18 @@ class Pipeline:
             except Exception:  # noqa: BLE001
                 logger.exception("恢复任务失败: %s", job["id"])
         return recovered
+
+
+def _normalize_text(text: str, language: str) -> str:
+    """去掉多余空白；中文统一转简体，避免模型输出繁体。"""
+    cleaned = " ".join(str(text).replace("\r", "\n").split()).strip()
+    if not cleaned:
+        return ""
+    if (language or "").lower().startswith("zh"):
+        try:
+            import zhconv  # 纯 Python 依赖，失败时不影响主流程
+
+            cleaned = zhconv.convert(cleaned, "zh-cn")
+        except Exception:  # noqa: BLE001
+            pass
+    return cleaned

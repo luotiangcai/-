@@ -22,6 +22,7 @@ def fake_whisper(tmp_path):
         '  shift\n'
         "done\n"
         'printf "  你好 世界 \\n" > "${out}.txt"\n'
+        'printf \'{"transcription":[{"offsets":{"from":0,"to":1500},"text":" 你好 世界 "},{"offsets":{"from":1500,"to":3000},"text":"第二段"}]}\' > "${out}.json"\n'
         "exit 0\n",
         encoding="utf-8",
     )
@@ -35,6 +36,15 @@ def test_whisper_cpp_adapter(fake_whisper):
     asr.check()
     text = asr.transcribe(make_pcm(0.5), "zh")
     assert text == "你好 世界"
+
+
+def test_whisper_cpp_segments_from_json(fake_whisper):
+    binary, model = fake_whisper
+    asr = WhisperCppASR(str(binary), str(model))
+    segments = asr.transcribe_segments(make_pcm(1.0), "zh")
+    assert [seg["text"] for seg in segments] == ["你好 世界", "第二段"]
+    assert segments[0]["start_ms"] == 0 and segments[0]["end_ms"] == 1500
+    assert segments[1]["start_ms"] == 1500 and segments[1]["end_ms"] == 3000
 
 
 def test_whisper_cpp_missing_model(tmp_path):

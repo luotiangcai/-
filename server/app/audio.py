@@ -95,3 +95,28 @@ def encode_pcm_to_opus_frames(
     for packet in encoder.encode(None):
         packets.append(bytes(packet))
     return packets
+
+
+def normalize_pcm(pcm: bytes, target_peak: float = 0.7, max_gain_db: float = 20.0) -> bytes:
+    """把偏小的录音放大到合适音量，提升识别率；已经很响的录音原样返回。"""
+    import array
+
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
+    if not samples:
+        return pcm
+    peak = max(abs(sample) for sample in samples)
+    if peak <= 0:
+        return pcm
+    max_gain = 10.0 ** (max_gain_db / 20.0)
+    gain = min((target_peak * 32767.0) / peak, max_gain)
+    if gain <= 1.05:
+        return pcm
+    scaled = array.array(
+        "h",
+        (
+            max(-32768, min(32767, int(sample * gain)))
+            for sample in samples
+        ),
+    )
+    return scaled.tobytes()
