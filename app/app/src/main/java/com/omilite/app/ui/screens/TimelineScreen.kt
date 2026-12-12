@@ -1,6 +1,7 @@
 package com.omilite.app.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +17,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,12 +39,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -47,7 +56,10 @@ import com.omilite.app.network.ConversationSummary
 import com.omilite.app.ui.components.BannerTone
 import com.omilite.app.ui.components.EmptyHint
 import com.omilite.app.ui.components.ScreenHeader
+import com.omilite.app.ui.components.StatChip
 import com.omilite.app.ui.components.StatusBanner
+import com.omilite.app.ui.theme.OmiCardShape
+import com.omilite.app.ui.theme.OmiColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -124,6 +136,7 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
     val entriesByDate = remember(items) { groupTimelineEntries(items) }
     val dayEntries = entriesByDate[selectedDate].orEmpty()
     val dayDurationMs = dayEntries.fold(0L) { total, entry -> total + entry.item.durationMs }
+    val isToday = selectedDate == today
 
     val nestedScrollConnection = remember(thresholdPx) {
         object : NestedScrollConnection {
@@ -161,54 +174,94 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection)) {
-        ScreenHeader("记录", "按天回看录音时间线；点一条进入详情")
+        ScreenHeader(
+            title = "记录",
+            subtitle = "按天回看录音时间线，点一条进入详情",
+            action = {
+                TextButton(onClick = { reload(true) }, enabled = !loading) {
+                    Text(if (refreshing) "刷新中…" else "刷新")
+                }
+            }
+        )
 
-        // Day switcher: ◀  12月12日 周五  ▶ with a "今天" shortcut. Never navigates into the future.
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = { selectedEpochDay -= 1L }) {
-                Text("◀")
-            }
-            Text(
-                text = selectedDate.format(timelineDateFormatter) + " " +
-                    timelineWeekdayLabel(selectedDate.dayOfWeek),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(
-                onClick = { selectedEpochDay += 1L },
-                enabled = selectedDate < today
-            ) {
-                Text("▶")
-            }
-            TextButton(
-                onClick = { selectedEpochDay = today.toEpochDay() },
-                enabled = selectedDate != today
-            ) {
-                Text("今天")
-            }
-        }
-
-        Row(
+        // Date card: ←  12月12日 周五  →  plus a "今天" shortcut. Never navigates into the future.
+        Card(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            shape = OmiCardShape,
+            colors = CardDefaults.cardColors(containerColor = OmiColors.cardBg),
+            border = BorderStroke(1.dp, OmiColors.cardBorder)
         ) {
-            Text(
-                text = if (loadedOnce) {
-                    "共 ${dayEntries.size} 段记录 · ${timelineMinutesText(dayDurationMs)}"
-                } else {
-                    "加载中…"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            TextButton(onClick = { reload(true) }, enabled = !loading) {
-                Text("刷新")
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { selectedEpochDay -= 1L }) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowLeft,
+                            contentDescription = "前一天",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = selectedDate.format(timelineDateFormatter),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (isToday) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                TodayPill()
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = timelineWeekdayLabel(selectedDate.dayOfWeek),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { selectedEpochDay += 1L },
+                        enabled = selectedDate < today
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowRight,
+                            contentDescription = "后一天",
+                            tint = if (selectedDate < today) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            }
+                        )
+                    }
+                    TextButton(
+                        onClick = { selectedEpochDay = today.toEpochDay() },
+                        enabled = !isToday
+                    ) {
+                        Text("今天")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatChip(label = "记录", value = "${dayEntries.size} 段")
+                    StatChip(
+                        label = "总时长",
+                        value = timelineMinutesText(dayDurationMs),
+                        valueColor = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = if (loadedOnce) "已加载 ${items.size} 条" else "加载中…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -238,7 +291,7 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
         }
 
         if (errorText.isNotBlank()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 StatusBanner(errorText, BannerTone.ERROR)
                 TextButton(onClick = { reload(true) }, enabled = !loading) {
                     Text("重试")
@@ -256,17 +309,19 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
                 }
             }
             dayEntries.isEmpty() -> {
-                EmptyHint("这一天还没有记录。\n先去「录音」页录一段，转写完成后会出现在这里。")
+                EmptyHint(
+                    message = "这一天还没有记录。\n先去「录音」页录一段，转写完成后会出现在这里。",
+                    emoji = "🗓️"
+                )
             }
             else -> {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
                 ) {
                     items(dayEntries) { entry ->
-                        TimelineCard(entry = entry, onClick = { onOpenConversation(entry.item.id) })
+                        TimelineRow(entry = entry, onClick = { onOpenConversation(entry.item.id) })
                     }
                     item {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -277,42 +332,70 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
     }
 }
 
-/** One conversation placed on a local calendar day; [dateTime] is used for ascending sort. */
-private data class TimelineEntry(
-    val date: LocalDate,
-    val dateTime: LocalDateTime,
-    val item: ConversationSummary
-)
-
-private val timelineDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
-private val timelineTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-private val timelineWeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-
+/** "今天" pill shown next to the selected date. */
 @Composable
-private fun TimelineCard(entry: TimelineEntry, onClick: () -> Unit) {
+private fun TodayPill() {
+    Text(
+        text = "今天",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+/**
+ * One row of the timeline: fixed HH:mm column, a rail (vertical line + status dot) drawn behind the
+ * row, and the conversation card. The rail is drawn with [drawBehind] so it lines up on every row
+ * without needing intrinsic measurements.
+ */
+@Composable
+private fun TimelineRow(entry: TimelineEntry, onClick: () -> Unit) {
     val item = entry.item
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-            Column(modifier = Modifier.width(56.dp)) {
-                Text(
-                    text = entry.dateTime.format(timelineTimeFormatter),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
+    val statusColor = when {
+        item.hasFailed -> MaterialTheme.colorScheme.error
+        item.isProcessing -> OmiColors.warning
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val railColor = OmiColors.cardBorder
+    val dotColor = statusColor
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val railX = 58.dp.toPx() + 11.dp.toPx()
+                drawLine(
+                    color = railColor,
+                    start = Offset(railX, 0f),
+                    end = Offset(railX, size.height),
+                    strokeWidth = 1.dp.toPx()
                 )
-                if (item.durationMs > 0L) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = Format.duration(item.durationMs),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                drawCircle(
+                    color = dotColor,
+                    radius = 4.dp.toPx(),
+                    center = Offset(railX, 24.dp.toPx())
+                )
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+    ) {
+        Column(modifier = Modifier.width(58.dp).padding(top = 12.dp)) {
+            Text(
+                text = entry.dateTime.format(timelineTimeFormatter),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(modifier = Modifier.width(22.dp))
+        Card(
+            onClick = onClick,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = OmiColors.cardBg),
+            border = BorderStroke(1.dp, OmiColors.cardBorder)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                 Text(
                     text = item.title.ifBlank { "未命名录音" },
                     style = MaterialTheme.typography.titleMedium,
@@ -326,27 +409,54 @@ private fun TimelineCard(entry: TimelineEntry, onClick: () -> Unit) {
                         text = item.summary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                val status = timelineStatusLabel(item.status)
-                if (status.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (item.hasFailed) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.tertiary
-                        }
-                    )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.durationMs > 0L) {
+                        Text(
+                            text = Format.duration(item.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    val status = timelineStatusLabel(item.status)
+                    if (status.isNotBlank()) {
+                        StatusPill(text = status, color = statusColor)
+                    }
                 }
             }
         }
     }
 }
+
+/** Small tinted status label used inside timeline cards. */
+@Composable
+private fun StatusPill(text: String, color: Color) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    )
+}
+
+/** One conversation placed on a local calendar day; [dateTime] is used for ascending sort. */
+private data class TimelineEntry(
+    val date: LocalDate,
+    val dateTime: LocalDateTime,
+    val item: ConversationSummary
+)
+
+private val timelineDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
+private val timelineTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val timelineWeekdayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 /**
  * Parses a backend timestamp into the device timezone (offset-aware first, then the usual
@@ -382,7 +492,7 @@ private fun parseTimelineStamp(iso: String): ZonedDateTime? {
 
 private fun timelineWeekdayLabel(day: DayOfWeek): String = timelineWeekdayLabels[day.value - 1]
 
-/** "共 N 段记录 · X 分钟"; sub-minute totals still count as one minute for readability. */
+/** "共 N 段记录 · X 分钟" style duration text; sub-minute totals count as one minute. */
 private fun timelineMinutesText(ms: Long): String {
     if (ms <= 0L) return "0 分钟"
     val minutes = ((ms + 30_000L) / 60_000L).coerceAtLeast(1L)

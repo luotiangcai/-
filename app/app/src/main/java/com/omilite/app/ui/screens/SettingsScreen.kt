@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -33,6 +31,7 @@ import com.omilite.app.core.SettingsStore
 import com.omilite.app.network.BackendClient
 import com.omilite.app.ui.components.BannerTone
 import com.omilite.app.ui.components.InfoRow
+import com.omilite.app.ui.components.PrimaryButton
 import com.omilite.app.ui.components.ScreenHeader
 import com.omilite.app.ui.components.SectionCard
 import com.omilite.app.ui.components.StatusBanner
@@ -41,9 +40,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Settings tab: server URL, bearer token, pendant label and the upload switch. Everything is stored
- * in [SettingsStore]; "测试连接" calls `GET /api/v1/health` with the values currently in the fields
- * (without saving them first) and shows the backend version when it answers.
+ * Settings tab: server URL, bearer token, pendant label and the upload switch. One primary action
+ * saves the form and immediately tests the connection (`GET /api/v1/health`), so the saved values and
+ * the reachability result are always in sync with what the user sees.
  */
 @Composable
 fun SettingsScreen() {
@@ -62,11 +61,12 @@ fun SettingsScreen() {
     var backendVersion by remember { mutableStateOf("") }
     val appVersion = remember { appVersionName(context) }
 
-    fun save() {
+    /** Persists the form. Returns false (and shows an error banner) when the token is missing. */
+    fun save(): Boolean {
         if (token.isBlank()) {
             message = "TOKEN 不能为空：后端要求所有请求携带 Bearer TOKEN"
             messageTone = BannerTone.ERROR
-            return
+            return false
         }
         SettingsStore.save(
             serverUrlInput = serverUrl,
@@ -81,6 +81,7 @@ fun SettingsScreen() {
         uploadEnabled = SettingsStore.uploadEnabled
         message = "设置已保存"
         messageTone = BannerTone.SUCCESS
+        return true
     }
 
     fun testConnection() {
@@ -115,7 +116,7 @@ fun SettingsScreen() {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 16.dp)
+            .padding(bottom = 20.dp)
     ) {
         ScreenHeader("设置", "服务器地址、TOKEN 与设备备注")
 
@@ -130,36 +131,50 @@ fun SettingsScreen() {
                     label = { Text("服务器地址") },
                     placeholder = { Text(SettingsStore.DEFAULT_SERVER_URL) },
                     singleLine = true,
+                    supportingText = {
+                        Text(
+                            "会自动补 http:// 和末尾 /；手机上的 127.0.0.1 指手机自己",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = token,
                     onValueChange = { token = it },
                     label = { Text("TOKEN") },
                     placeholder = { Text("Bearer 之后的令牌") },
                     singleLine = true,
+                    supportingText = {
+                        Text(
+                            "与后端 Authorization: Bearer 的令牌保持一致",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "地址会自动补全 http:// 和末尾的 /；手机上的 127.0.0.1 指手机自身，" +
-                        "后端跑在电脑上时请填电脑的局域网 IP（例如 http://192.168.1.10:8787/）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            SectionCard("设备与上传") {
+            SectionCard("录音与上传") {
                 OutlinedTextField(
                     value = deviceLabel,
                     onValueChange = { deviceLabel = it },
                     label = { Text("设备备注") },
                     placeholder = { Text(SettingsStore.DEFAULT_DEVICE_LABEL) },
                     singleLine = true,
+                    supportingText = {
+                        Text(
+                            "会随 POST /api/v1/sessions 的 device_name 发给后端",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -180,20 +195,21 @@ fun SettingsScreen() {
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { save() }, modifier = Modifier.weight(1f)) {
-                    Text("保存")
-                }
-                OutlinedButton(
-                    onClick = { testConnection() },
-                    enabled = !testing,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (testing) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("测试连接")
-                    }
+            PrimaryButton(
+                onClick = { if (save()) testConnection() },
+                enabled = !testing,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("测试中…")
+                } else {
+                    Text("保存并测试连接")
                 }
             }
 
@@ -201,7 +217,7 @@ fun SettingsScreen() {
                 StatusBanner(message, messageTone)
             }
 
-            SectionCard("版本") {
+            SectionCard("关于") {
                 InfoRow("App 版本", appVersion)
                 InfoRow("服务器", SettingsStore.normalizedServerUrl())
                 InfoRow("后端状态", backendStatus.ifBlank { "—" })

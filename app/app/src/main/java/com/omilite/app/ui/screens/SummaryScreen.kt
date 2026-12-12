@@ -2,6 +2,7 @@ package com.omilite.app.ui.screens
 
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,17 +14,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +44,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omilite.app.core.Format
@@ -51,17 +54,21 @@ import com.omilite.app.network.TodoItem
 import com.omilite.app.network.WeeklySummary
 import com.omilite.app.ui.components.BannerTone
 import com.omilite.app.ui.components.EmptyHint
-import com.omilite.app.ui.components.InfoRow
+import com.omilite.app.ui.components.PrimaryButton
 import com.omilite.app.ui.components.ScreenHeader
+import com.omilite.app.ui.components.SecondaryButton
 import com.omilite.app.ui.components.SectionCard
 import com.omilite.app.ui.components.StatusBanner
+import com.omilite.app.ui.theme.OmiColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * "总结" tab: this week's recording statistics plus the todo list.
@@ -262,19 +269,17 @@ fun SummaryScreen(onOpenConversation: (String) -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 16.dp)
+            .padding(bottom = 20.dp)
     ) {
-        ScreenHeader("总结", "本周录音统计与待办事项")
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = { reload(true) }, enabled = !refreshing) {
-                Text(if (refreshing) "刷新中…" else "刷新")
+        ScreenHeader(
+            title = "总结",
+            subtitle = "本周录音统计与待办事项",
+            action = {
+                TextButton(onClick = { reload(true) }, enabled = !refreshing) {
+                    Text(if (refreshing) "刷新中…" else "刷新")
+                }
             }
-        }
+        )
 
         Column(
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -302,31 +307,113 @@ fun SummaryScreen(onOpenConversation: (String) -> Unit) {
                         CircularProgressIndicator()
                     } else {
                         Text(
-                            text = "还没有统计数据，点「重新加载」再试一次。",
+                            text = "还没有统计数据，点右上角「刷新」再试一次。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             } else {
+                // Hero: week range + three large metrics side by side.
                 SectionCard("本周概览") {
-                    InfoRow("录音次数", "${current.sessions} 次")
-                    InfoRow("总时长", Format.duration(current.durationMs))
-                    InfoRow("待办未完成", "${current.todos.open} 条")
-                    Spacer(modifier = Modifier.height(12.dp))
-                    WeeklyBarChart(perDay = current.perDay)
-                    if (current.longestTitle.isNotBlank() && current.longestDurationMs > 0L) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "最长一段：${current.longestTitle} · " +
-                                Format.duration(current.longestDurationMs),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Text(
+                        text = weekRangeText(current),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        MetricColumn(
+                            value = "${current.sessions}",
+                            label = "录音次数",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricDivider()
+                        MetricColumn(
+                            value = Format.duration(current.durationMs),
+                            label = "总时长",
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricDivider()
+                        MetricColumn(
+                            value = "${current.todos.open}",
+                            label = "待办未完成",
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
-                SectionCard("待办事项") {
+                // Chart card: seven rounded bars, value labels above the tall bars.
+                SectionCard(
+                    title = "每日时长",
+                    trailing = {
+                        Text(
+                            text = "今天 " + todayLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                ) {
+                    WeeklyBarChart(perDay = current.perDay)
+                    if (current.longestTitle.isNotBlank() && current.longestDurationMs > 0L) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        shape = androidx.compose.foundation.shape.CircleShape
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(7.dp))
+                            Text(
+                                text = "最长一段：${current.longestTitle} · " +
+                                    Format.duration(current.longestDurationMs),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Todo card: list first, add-form at the bottom of the card.
+                SectionCard(
+                    title = "待办事项",
+                    trailing = {
+                        Text(
+                            text = "${todos.count { !it.done }} 项未完成",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                ) {
+                    if (todos.isEmpty()) {
+                        EmptyHint(
+                            message = "还没有待办。\n在上方输入一条，或点下面的按钮从录音里提取。",
+                            emoji = "✅"
+                        )
+                    } else {
+                        todos.forEachIndexed { index, todo ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                    thickness = 1.dp,
+                                    color = OmiColors.cardBorder
+                                )
+                            }
+                            TodoRow(
+                                todo = todo,
+                                actionsEnabled = !actionInFlight,
+                                onToggle = { toggleTodo(todo) },
+                                onDelete = { removeTodo(todo) },
+                                onOpenConversation = onOpenConversation
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -339,30 +426,16 @@ fun SummaryScreen(onOpenConversation: (String) -> Unit) {
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.size(8.dp))
-                        Button(
+                        PrimaryButton(
                             onClick = { addTodo() },
                             enabled = newTodoText.isNotBlank() && !actionInFlight
                         ) {
                             Text("添加")
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    if (todos.isEmpty()) {
-                        EmptyHint("还没有待办。\n在上方输入一条，或点下面的按钮从录音里提取。")
-                    } else {
-                        todos.forEach { todo ->
-                            TodoRow(
-                                todo = todo,
-                                actionsEnabled = !actionInFlight,
-                                onToggle = { toggleTodo(todo) },
-                                onDelete = { removeTodo(todo) },
-                                onOpenConversation = onOpenConversation
-                            )
-                        }
-                    }
                 }
 
-                OutlinedButton(
+                SecondaryButton(
                     onClick = { extractTodos() },
                     enabled = !actionInFlight,
                     modifier = Modifier.fillMaxWidth()
@@ -390,6 +463,38 @@ fun SummaryScreen(onOpenConversation: (String) -> Unit) {
     }
 }
 
+/** Large number + caption used in the weekly hero card. */
+@Composable
+private fun MetricColumn(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+/** Thin vertical separator between the three hero metrics. */
+@Composable
+private fun MetricDivider() {
+    Spacer(
+        modifier = Modifier
+            .width(1.dp)
+            .height(34.dp)
+            .background(OmiColors.cardBorder)
+    )
+}
+
 /** One todo row: checkbox, text (strikethrough when done) and a delete button. */
 @Composable
 private fun TodoRow(
@@ -400,13 +505,18 @@ private fun TodoRow(
     onOpenConversation: (String) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(
             checked = todo.done,
             onCheckedChange = { onToggle() },
-            enabled = actionsEnabled
+            enabled = actionsEnabled,
+            colors = CheckboxDefaults.colors(
+                checkedColor = MaterialTheme.colorScheme.primary,
+                uncheckedColor = MaterialTheme.colorScheme.outline,
+                checkmarkColor = MaterialTheme.colorScheme.onPrimary
+            )
         )
         Text(
             text = todo.text,
@@ -436,17 +546,20 @@ private fun TodoRow(
 /**
  * Seven-day bar chart of recorded duration drawn with a plain [Canvas].
  *
- * Every bar is normalised against the largest day; labels under the bars are the weekday
- * characters 一…日, and today's bar/label use the warm accent colour.
+ * Today's bar uses the accent colour, the tallest bar is slightly emphasised, duration labels are
+ * drawn above today/tallest bars and the weekday characters 一…日 sit under every bar.
  */
 @Composable
 private fun WeeklyBarChart(perDay: List<DayStat>) {
     val today = LocalDate.now()
-    val barColor = MaterialTheme.colorScheme.primary
-    val todayBarColor = MaterialTheme.colorScheme.tertiary
-    val emptyBarColor = MaterialTheme.colorScheme.surfaceVariant
+    val todayBarColor = OmiColors.chartBarToday
+    val maxBarColor = OmiColors.accentSoft
+    val normalBarColor = OmiColors.chartBar
+    val emptyBarColor = OmiColors.cardBorder
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val todayLabelColor = MaterialTheme.colorScheme.onSurface
+    val todayLabelColor = MaterialTheme.colorScheme.primary
+    val valueColor = MaterialTheme.colorScheme.onSurface
+    val todayValueColor = MaterialTheme.colorScheme.primary
 
     // The backend sends exactly 7 ascending entries; the chart stays robust if that ever changes.
     val days: List<DayStat?> = if (perDay.isEmpty()) {
@@ -456,9 +569,16 @@ private fun WeeklyBarChart(perDay: List<DayStat>) {
     }
     val durationValues = days.map { (it?.durationMs ?: 0L).toFloat() }
     val maxValue = durationValues.maxOrNull()?.coerceAtLeast(1f) ?: 1f
+    val maxIndex = durationValues.indexOfFirst { it >= maxValue }
     val dates = days.map { day -> day?.date?.let(::parseSummaryDate) }
     val todayIndex = dates.indexOfFirst { it == today }
 
+    val valuePaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            textAlign = Paint.Align.CENTER
+        }
+    }
     val labelPaint = remember {
         Paint().apply {
             isAntiAlias = true
@@ -466,44 +586,68 @@ private fun WeeklyBarChart(perDay: List<DayStat>) {
         }
     }
 
-    Canvas(modifier = Modifier.fillMaxWidth().height(150.dp)) {
-        val labelAreaPx = 20.dp.toPx()
+    Canvas(modifier = Modifier.fillMaxWidth().height(170.dp)) {
+        val labelAreaPx = 22.dp.toPx()
         val chartHeight = (size.height - labelAreaPx).coerceAtLeast(1f)
         val slotWidth = size.width / days.size.toFloat()
-        val barWidth = (slotWidth * 0.42f).coerceAtLeast(2.dp.toPx())
-        val corner = CornerRadius(barWidth / 3f, barWidth / 3f)
-        labelPaint.textSize = 11.sp.toPx()
+        val barWidth = slotWidth * 0.46f
+        val cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val minTopGap = 16.dp.toPx()
+        valuePaint.textSize = 9.sp.toPx()
+        labelPaint.textSize = 10.sp.toPx()
+
+        // Baseline.
+        drawLine(
+            color = emptyBarColor,
+            start = Offset(0f, chartHeight),
+            end = Offset(size.width, chartHeight),
+            strokeWidth = 1.dp.toPx()
+        )
 
         durationValues.forEachIndexed { index, value ->
             val centerX = slotWidth * index + slotWidth / 2f
             val ratio = (value / maxValue).coerceIn(0f, 1f)
-            val barHeight = chartHeight * ratio
-            if (barHeight >= 2.dp.toPx()) {
+            val maxBarHeight = (chartHeight - minTopGap).coerceAtLeast(1f)
+            val barHeight = maxBarHeight * ratio
+            val isToday = index == todayIndex
+            val color = when {
+                isToday -> todayBarColor
+                index == maxIndex -> maxBarColor
+                else -> normalBarColor
+            }
+            if (barHeight >= 3.dp.toPx()) {
                 drawRoundRect(
-                    color = if (index == todayIndex) todayBarColor else barColor,
+                    color = color,
                     topLeft = Offset(centerX - barWidth / 2f, chartHeight - barHeight),
                     size = Size(barWidth, barHeight),
-                    cornerRadius = corner
+                    cornerRadius = cornerRadius
                 )
+                if (value > 0f && (isToday || index == maxIndex)) {
+                    valuePaint.color = if (isToday) todayValueColor.toArgb() else valueColor.toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(
+                        Format.duration((value).toLong()),
+                        centerX,
+                        chartHeight - barHeight - 5.dp.toPx(),
+                        valuePaint
+                    )
+                }
             } else {
-                // Zero-duration day: keep a thin baseline so the axis still reads as a chart.
+                // Zero-duration day: a thin baseline stub keeps the axis readable.
                 drawRoundRect(
                     color = emptyBarColor,
-                    topLeft = Offset(centerX - barWidth / 2f, chartHeight - 2.dp.toPx()),
-                    size = Size(barWidth, 2.dp.toPx()),
-                    cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    topLeft = Offset(centerX - barWidth / 2f, chartHeight - 3.dp.toPx()),
+                    size = Size(barWidth, 3.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
                 )
             }
 
             val label = dates.getOrNull(index)?.dayOfWeek?.let(::summaryWeekdayShort)
             if (!label.isNullOrBlank()) {
-                labelPaint.color = (
-                    if (index == todayIndex) todayLabelColor else labelColor
-                    ).toArgb()
+                labelPaint.color = if (isToday) todayLabelColor.toArgb() else labelColor.toArgb()
                 drawContext.canvas.nativeCanvas.drawText(
                     label,
                     centerX,
-                    size.height - 3.dp.toPx(),
+                    size.height - 6.dp.toPx(),
                     labelPaint
                 )
             }
@@ -516,6 +660,37 @@ private const val summaryChartDays = 7
 private val summaryWeekdayLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 
 private fun summaryWeekdayShort(day: DayOfWeek): String = summaryWeekdayLabels[day.value - 1]
+
+private val summaryDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
+
+/** "12月6日 – 12月12日"; the backend "end" is exclusive (next day 00:00). */
+private fun weekRangeText(summary: WeeklySummary): String {
+    val start = parseWeekDate(summary.start)
+    val endExclusive = parseWeekDate(summary.end)
+    if (start == null || endExclusive == null) return "最近 7 天"
+    val lastDay = endExclusive.minusDays(1)
+    if (lastDay.isBefore(start)) return start.format(summaryDateFormatter)
+    return "${start.format(summaryDateFormatter)} – ${lastDay.format(summaryDateFormatter)}"
+}
+
+private fun todayLabel(): String = LocalDate.now().format(summaryDateFormatter)
+
+private fun parseWeekDate(iso: String): LocalDate? {
+    if (iso.isBlank()) return null
+    return try {
+        OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
+    } catch (e: Exception) {
+        try {
+            Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate()
+        } catch (e2: Exception) {
+            try {
+                LocalDate.parse(iso)
+            } catch (e3: Exception) {
+                null
+            }
+        }
+    }
+}
 
 private fun parseSummaryDate(raw: String): LocalDate? = try {
     LocalDate.parse(raw)

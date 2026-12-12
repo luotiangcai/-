@@ -1,18 +1,26 @@
 package com.omilite.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,12 +30,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.omilite.app.ui.screens.ConversationDetailScreen
 import com.omilite.app.ui.screens.DeviceScreen
 import com.omilite.app.ui.screens.RecordScreen
 import com.omilite.app.ui.screens.SettingsScreen
 import com.omilite.app.ui.screens.SummaryScreen
 import com.omilite.app.ui.screens.TimelineScreen
+import com.omilite.app.ui.theme.OmiColors
 
 private data class RootTab(val label: String, val icon: ImageVector)
 
@@ -45,7 +57,7 @@ private val rootTabs: List<RootTab> = listOf(
  * Navigation is deliberately hand rolled (no navigation-compose dependency): the app only has five
  * tabs plus a conversation detail screen, so a `when` on the selected tab and a nullable
  * conversation id is enough. The system back button closes the detail view before it leaves the
- * activity.
+ * activity. Tab content cross-fades and the selected tab label/icon colour animates smoothly.
  */
 @Composable
 fun AppRoot() {
@@ -56,18 +68,56 @@ fun AppRoot() {
     BackHandler(enabled = conversationId.isNotEmpty()) { conversationId = "" }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar {
-                rootTabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = {
-                            selectedTab = index
-                            conversationId = ""
-                        },
-                        icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
-                    )
+            Column {
+                HorizontalDivider(thickness = 1.dp, color = OmiColors.cardBorder)
+                NavigationBar(
+                    containerColor = OmiColors.cardBg,
+                    tonalElevation = 0.dp
+                ) {
+                    rootTabs.forEachIndexed { index, tab ->
+                        val selected = selectedTab == index
+                        val itemColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = tween(durationMillis = 200)
+                        )
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                selectedTab = index
+                                conversationId = ""
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = itemColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = itemColor,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -79,12 +129,17 @@ fun AppRoot() {
                     onBack = { conversationId = "" }
                 )
             } else {
-                when (selectedTab) {
-                    0 -> DeviceScreen()
-                    1 -> RecordScreen()
-                    2 -> TimelineScreen(onOpenConversation = { id -> conversationId = id })
-                    3 -> SummaryScreen(onOpenConversation = { id -> conversationId = id })
-                    else -> SettingsScreen()
+                Crossfade(
+                    targetState = selectedTab,
+                    animationSpec = tween(durationMillis = 180)
+                ) { tab ->
+                    when (tab) {
+                        0 -> DeviceScreen()
+                        1 -> RecordScreen()
+                        2 -> TimelineScreen(onOpenConversation = { id -> conversationId = id })
+                        3 -> SummaryScreen(onOpenConversation = { id -> conversationId = id })
+                        else -> SettingsScreen()
+                    }
                 }
             }
         }
