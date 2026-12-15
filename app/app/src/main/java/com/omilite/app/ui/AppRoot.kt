@@ -1,13 +1,5 @@
 package com.omilite.app.ui
 
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import com.omilite.app.ui.screens.RecallState
-import androidx.activity.compose.BackHandler
-import androidx.compose.runtime.collectAsState
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import com.omilite.app.repo.RecordingRepository
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -19,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.HorizontalDivider
@@ -34,26 +25,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.omilite.app.ui.screens.ConversationDetailScreen
 import com.omilite.app.ui.screens.DeviceScreen
-import com.omilite.app.ui.screens.RecordScreen
 import com.omilite.app.ui.screens.SettingsScreen
 import com.omilite.app.ui.screens.SummaryScreen
-import com.omilite.app.ui.screens.TimelineScreen
+import com.omilite.app.ui.screens.TodayScreen
 import com.omilite.app.ui.theme.OmiColors
 
 private data class RootTab(val label: String, val icon: ImageVector)
 
+/** 安卓版 Yuyin 的四个页签：设备（含录音控制）/ 今日 / 总结 / 设置。 */
 private val rootTabs: List<RootTab> = listOf(
     RootTab("设备", Icons.Filled.Home),
-    RootTab("录音", Icons.Filled.PlayArrow),
-    RootTab("记录", Icons.Filled.List),
+    RootTab("今日", Icons.Filled.List),
     RootTab("总结", Icons.Filled.Star),
     RootTab("设置", Icons.Filled.Settings)
 )
@@ -61,23 +51,15 @@ private val rootTabs: List<RootTab> = listOf(
 /**
  * Single-activity Compose root.
  *
- * Navigation is deliberately hand rolled (no navigation-compose dependency): the app only has five
- * tabs plus a conversation detail screen, so a `when` on the selected tab and a nullable
- * conversation id is enough. The system back button closes the detail view before it leaves the
- * activity. Tab content cross-fades and the selected tab label/icon colour animates smoothly.
+ * Navigation is deliberately hand rolled (no navigation-compose dependency): the app only has four
+ * tabs, so a `when` on the selected tab is enough. Tab content cross-fades and the selected tab
+ * icon/label colour animates smoothly. Each tab keeps its own saveable state (scroll position,
+ * selected day, ...) through [rememberSaveableStateHolder].
  */
 @Composable
 fun AppRoot() {
-    val recording by remember {
-        RecordingRepository.state.map { it.recording }.distinctUntilChanged()
-    }.collectAsState(RecordingRepository.state.value.recording)
     val holder = rememberSaveableStateHolder()
-    val recall = remember { RecallState() }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
-    // Empty string means "no detail page open"; rememberSaveable supports strings on every API level.
-    var conversationId by rememberSaveable { mutableStateOf("") }
-
-    BackHandler(enabled = conversationId.isNotEmpty()) { conversationId = "" }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -100,25 +82,18 @@ fun AppRoot() {
                         )
                         NavigationBarItem(
                             selected = selected,
-                            onClick = {
-                                if (index != 2) {
-                                    recall.reset()
-                                    recall.query = ""
-                                }
-                                selectedTab = index
-                                conversationId = ""
-                            },
+                            onClick = { selectedTab = index },
                             icon = {
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = tab.label,
-                                    tint = if (index == 1 && recording) OmiColors.recordRed else itemColor,
+                                    tint = itemColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                             },
                             label = {
                                 Text(
-                                    text = if (index == 1 && recording) "录音中" else tab.label,
+                                    text = tab.label,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = itemColor,
@@ -139,24 +114,16 @@ fun AppRoot() {
         }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            if (conversationId.isNotEmpty()) {
-                ConversationDetailScreen(
-                    conversationId = conversationId,
-                    onBack = { conversationId = "" }
-                )
-            } else {
-                Crossfade(
-                    targetState = selectedTab,
-                    animationSpec = tween(durationMillis = 180)
-                ) { tab ->
-                    holder.SaveableStateProvider(tab) {
-                        when (tab) {
-                            0 -> DeviceScreen()
-                            1 -> RecordScreen { selectedTab = 0 }
-                            2 -> TimelineScreen(recall, onOpenConversation = { id -> conversationId = id })
-                            3 -> SummaryScreen(onOpenConversation = { id -> conversationId = id })
-                            else -> SettingsScreen()
-                        }
+            Crossfade(
+                targetState = selectedTab,
+                animationSpec = tween(durationMillis = 180)
+            ) { tab ->
+                holder.SaveableStateProvider(tab) {
+                    when (tab) {
+                        0 -> DeviceScreen()
+                        1 -> TodayScreen()
+                        2 -> SummaryScreen()
+                        else -> SettingsScreen()
                     }
                 }
             }

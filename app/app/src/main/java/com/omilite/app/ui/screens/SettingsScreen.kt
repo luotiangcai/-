@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,9 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.omilite.app.core.SettingsStore
-import com.omilite.app.network.BackendClient
+import com.omilite.app.network.YuyinClient
+import com.omilite.app.network.YuyinConfig
 import com.omilite.app.ui.components.BannerTone
 import com.omilite.app.ui.components.InfoRow
 import com.omilite.app.ui.components.PrimaryButton
@@ -40,22 +47,31 @@ import com.omilite.app.ui.components.ScreenHeader
 import com.omilite.app.ui.components.SecondaryButton
 import com.omilite.app.ui.components.SectionCard
 import com.omilite.app.ui.components.StatusBanner
+import com.omilite.app.ui.theme.OmiColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Settings tab: server URL, bearer token, pendant label and the upload switch. One primary action
- * saves the form and immediately tests the connection (`GET /api/v1/health`), so the saved values and
- * the reachability result are always in sync with what the user sees.
+ * Settings tab: Yuyin server address, TOKEN, pairing code, device label and upload toggle.
+ *
+ * Two ways to get connected:
+ *  1. "用配对码配对" -> `YuyinClient.pair(address, code, "Android")` -> saves token + device id;
+ *  2. fill the TOKEN manually.
+ * The primary action saves the form (token required) and immediately calls `config()` so the server
+ * version, ASR engine, AI model and voice-enrolment state shown below (and in "关于") are the ones
+ * just verified. The background-recording protection shortcuts from the old settings page are kept.
  */
 @Composable
 fun SettingsScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val defaultBaseUrl = remember { YuyinClient.normalizeBaseUrl("") }
 
     var serverUrl by remember { mutableStateOf(SettingsStore.serverUrl) }
     var token by remember { mutableStateOf(SettingsStore.token) }
+    var pairingCode by remember { mutableStateOf("") }
     var revealToken by remember { mutableStateOf(false) }
     var deviceLabel by remember { mutableStateOf(SettingsStore.deviceLabel) }
     var uploadEnabled by remember { mutableStateOf(SettingsStore.uploadEnabled) }
@@ -63,25 +79,46 @@ fun SettingsScreen() {
     var message by remember { mutableStateOf("") }
     var messageTone by remember { mutableStateOf(BannerTone.INFO) }
     var testing by remember { mutableStateOf(false) }
-    var backendStatus by remember { mutableStateOf("") }
-    var backendVersion by remember { mutableStateOf("") }
+
+    var pairMessage by remember { mutableStateOf("") }
+    var pairMessageTone by remember { mutableStateOf(BannerTone.INFO) }
+    var pairing by remember { mutableStateOf(false) }
+
+    var config by remember { mutableStateOf<YuyinConfig?>(null) }
     val appVersion = remember { appVersionName(context) }
+
+    // Populate "服务器信息"/"关于" on first open when a connection is already configured. Errors stay
+    // silent here: the explicit "保存并测试连接" button is where failures are reported.
+    LaunchedEffect(Unit) {
+        if (!SettingsStore.isConfigured) return@LaunchedEffect
+        try {
+            val fetched = withContext(Dispatchers.IO) {
+                YuyinClient(SettingsStore.normalizedServerUrl(), SettingsStore.token).config()
+            }
+            if (config == null) config = fetched
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 静默失败：用户点「保存并测试连接」时会看到具体错误。
+        }
+    }
 
     /** Persists the form. Returns false (and shows an error banner) when the token is missing. */
     fun save(): Boolean {
         if (token.isBlank()) {
-            message = "TOKEN 不能为空：后端要求所有请求携带 Bearer TOKEN"
+            message = "TOKEN 不能为空：可以点「用配对码配对」自动获取，或手动填写服务端 TOKEN"
             messageTone = BannerTone.ERROR
             return false
         }
-        SettingsStore.save(
-            serverUrlInput = serverUrl,
-            tokenInput = token,
-            deviceLabelInput = deviceLabel,
-            uploadEnabledInput = uploadEnabled
+        SettingsStore.saveYuyinConnection(
+            serverUrl,
+            token,
+            SettingsStore.yuyinDeviceId,
+            deviceLabel,
+            uploadEnabled
         )
         // Reflect the normalised values back into the fields so the user sees exactly what is stored.
-        serverUrl = SettingsStore.serverUrl
+        serverUrl = SettingsStore.normalizedServerUrl()
         token = SettingsStore.token
         deviceLabel = SettingsStore.deviceLabel
         uploadEnabled = SettingsStore.uploadEnabled
@@ -90,30 +127,73 @@ fun SettingsScreen() {
         return true
     }
 
+    /** Calls `/v1/config` with the just-saved values and publishes the result to the info cards. */
     fun testConnection() {
         if (testing) return
         testing = true
-        message = ""
-        backendStatus = ""
-        backendVersion = ""
-        val client = BackendClient(SettingsStore.normalizeServerUrl(serverUrl), token)
+        config = null
+        message = "正在测试连接…"
+        messageTone = BannerTone.INFO
+        val client = YuyinClient(SettingsStore.normalizedServerUrl(), SettingsStore.token)
         scope.launch {
             try {
-                val health = withContext(Dispatchers.IO) { client.health() }
-                backendStatus = health.status
-                backendVersion = health.version.ifBlank { "未提供" }
-                if (health.isOk) {
-                    message = "连接成功：后端状态 ${health.status}"
-                    messageTone = BannerTone.SUCCESS
-                } else {
-                    message = "已连接，但后端状态为 ${health.status}"
-                    messageTone = BannerTone.ERROR
-                }
+                val fetched = withContext(Dispatchers.IO) { client.config() }
+                config = fetched
+                val version = fetched.version.takeIf { it.isNotBlank() } ?: "未知版本"
+                message = "设置已保存，连接成功：服务器版本 $version"
+                messageTone = BannerTone.SUCCESS
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                message = "连接失败：${e.message ?: e.javaClass.simpleName}"
+                message = "设置已保存，但连接失败：${e.message ?: e.javaClass.simpleName}"
                 messageTone = BannerTone.ERROR
             } finally {
                 testing = false
+            }
+        }
+    }
+
+    /** Exchanges a one-time pairing code for a token and stores the paired device id. */
+    fun pairWithCode() {
+        if (pairing) return
+        val code = pairingCode.trim()
+        if (code.isBlank()) {
+            pairMessage = "配对码不能为空：请填入 Yuyin 服务端生成的配对码"
+            pairMessageTone = BannerTone.ERROR
+            return
+        }
+        pairing = true
+        pairMessage = "正在配对…"
+        pairMessageTone = BannerTone.INFO
+        val baseUrl = YuyinClient.normalizeBaseUrl(serverUrl)
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    YuyinClient.pair(baseUrl, code, "Android")
+                }
+                SettingsStore.saveYuyinConnection(
+                    serverUrl,
+                    result.token,
+                    result.deviceId,
+                    deviceLabel,
+                    uploadEnabled
+                )
+                // Reflect the paired values in the form; the token field now holds the device token.
+                serverUrl = SettingsStore.normalizedServerUrl()
+                token = SettingsStore.token
+                deviceLabel = SettingsStore.deviceLabel
+                pairingCode = ""
+                config = null
+                val deviceIdText = result.deviceId.ifBlank { "—" }
+                pairMessage = "配对成功：已保存 TOKEN 与设备 ID $deviceIdText"
+                pairMessageTone = BannerTone.SUCCESS
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                pairMessage = "配对失败：${e.message ?: e.javaClass.simpleName}"
+                pairMessageTone = BannerTone.ERROR
+            } finally {
+                pairing = false
             }
         }
     }
@@ -124,7 +204,7 @@ fun SettingsScreen() {
             .verticalScroll(rememberScrollState())
             .padding(bottom = 20.dp)
     ) {
-        ScreenHeader("设置", "后端连接与上传偏好")
+        ScreenHeader("设置", "Yuyin 服务器、配对与录音保护")
 
         Column(
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -135,7 +215,7 @@ fun SettingsScreen() {
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
                     label = { Text("服务器地址") },
-                    placeholder = { Text(SettingsStore.DEFAULT_SERVER_URL) },
+                    placeholder = { Text(defaultBaseUrl) },
                     singleLine = true,
                     supportingText = {
                         Text(
@@ -151,21 +231,22 @@ fun SettingsScreen() {
                     value = token,
                     onValueChange = { token = it },
                     label = { Text("TOKEN") },
-                    visualTransformation = if (revealToken) androidx.compose.ui.text.input.VisualTransformation.None
-                        else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
-                    ),
+                    visualTransformation = if (revealToken) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
-                        androidx.compose.material3.TextButton(onClick = { revealToken = !revealToken }) {
+                        TextButton(onClick = { revealToken = !revealToken }) {
                             Text(if (revealToken) "隐藏" else "显示")
                         }
                     },
-                    placeholder = { Text("Bearer 之后的令牌") },
+                    placeholder = { Text("配对后自动填入，或手动填服务端 TOKEN") },
                     singleLine = true,
                     supportingText = {
                         Text(
-                            "与后端 Authorization: Bearer 的令牌保持一致",
+                            "与服务端 Authorization: Bearer 的令牌保持一致；401 表示令牌错误",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -174,16 +255,59 @@ fun SettingsScreen() {
                 )
             }
 
-            SectionCard("录音与上传") {
+            SectionCard("配对码") {
+                OutlinedTextField(
+                    value = pairingCode,
+                    onValueChange = {
+                        pairingCode = it
+                        if (pairMessage.isNotBlank()) pairMessage = ""
+                    },
+                    label = { Text("配对码") },
+                    placeholder = { Text("服务端生成的配对码") },
+                    singleLine = true,
+                    supportingText = {
+                        Text(
+                            "在 Yuyin 服务端生成一次性配对码；配对成功会自动填入并保存 TOKEN 与设备 ID",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                SecondaryButton(
+                    onClick = { pairWithCode() },
+                    enabled = !pairing && !testing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (pairing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("配对中…")
+                    } else {
+                        Text("用配对码配对")
+                    }
+                }
+                if (pairMessage.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    StatusBanner(pairMessage, pairMessageTone)
+                }
+            }
+
+            SectionCard("设备与上传") {
                 OutlinedTextField(
                     value = deviceLabel,
                     onValueChange = { deviceLabel = it },
                     label = { Text("设备备注") },
-                    placeholder = { Text(SettingsStore.DEFAULT_DEVICE_LABEL) },
+                    placeholder = { Text("Omi") },
                     singleLine = true,
                     supportingText = {
                         Text(
-                            "会随 POST /api/v1/sessions 的 device_name 发给后端",
+                            "用于标识这台手机；配对和上传时作为设备名称发给服务端",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -211,6 +335,42 @@ fun SettingsScreen() {
                 }
             }
 
+            PrimaryButton(
+                onClick = { if (save()) testConnection() },
+                enabled = !testing && !pairing,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("测试中…")
+                } else {
+                    Text("保存并测试连接")
+                }
+            }
+
+            if (message.isNotBlank()) {
+                StatusBanner(message, messageTone)
+            }
+
+            val currentConfig = config
+            if (currentConfig != null) {
+                SectionCard("服务器信息") {
+                    InfoRow("服务器版本", currentConfig.version.takeIf { it.isNotBlank() } ?: "—")
+                    InfoRow("引擎", currentConfig.engine.takeIf { it.isNotBlank() } ?: "—")
+                    InfoRow("AI 模型", currentConfig.aiModel.takeIf { it.isNotBlank() } ?: "—")
+                    InfoRow(
+                        label = "声音已注册",
+                        value = voiceLabel(currentConfig),
+                        valueColor = voiceColor(currentConfig)
+                    )
+                }
+            }
+
             SectionCard("后台录音保护") {
                 Text(
                     text = "从最近任务划掉 App 后，录音会尽量继续（前台服务 + 系统重启后自动补传本地队列）。" +
@@ -231,46 +391,46 @@ fun SettingsScreen() {
                 }
             }
 
-            PrimaryButton(
-                onClick = { if (save()) testConnection() },
-                enabled = !testing,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (testing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text("测试中…")
-                } else {
-                    Text("保存并测试连接")
-                }
-            }
-
-            if (message.isNotBlank()) {
-                StatusBanner(message, messageTone)
-            }
-
             SectionCard("关于") {
                 InfoRow("App 版本", appVersion)
+                InfoRow("设备 ID", SettingsStore.yuyinDeviceId.ifBlank { "—" })
                 InfoRow("服务器", SettingsStore.normalizedServerUrl())
-                InfoRow("后端状态", backendStatus.ifBlank { "—" })
-                InfoRow("后端版本", backendVersion.ifBlank { "—" })
+                InfoRow("服务器版本", currentConfig?.version?.takeIf { it.isNotBlank() } ?: "—")
+                InfoRow("引擎", currentConfig?.engine?.takeIf { it.isNotBlank() } ?: "—")
+                InfoRow("AI 模型", currentConfig?.aiModel?.takeIf { it.isNotBlank() } ?: "—")
+                InfoRow(
+                    label = "声音注册",
+                    value = voiceLabel(currentConfig),
+                    valueColor = voiceColor(currentConfig)
+                )
             }
 
             SectionCard("说明") {
                 Text(
-                    text = "· TOKEN 与服务器的 Authorization: Bearer 头保持一致；401 表示令牌错误。\n" +
-                        "· 录音上传使用 WebSocket（2 字节小端序号 + Opus 帧），断线后从已确认帧续传。\n" +
-                        "· 本地队列不会自动删除：上传完成并收到服务端确认后才会清理。",
+                    text = "· 在服务端生成配对码后填入，即可自动获取并保存本机 TOKEN 与设备 ID。\n" +
+                        "· 手动填写时，TOKEN 需与服务端认证令牌保持一致；401 表示令牌错误。\n" +
+                        "· 录音帧先写入本地队列，网络恢复后自动补传；服务端确认后才清理。\n" +
+                        "· AI 总结需在服务端配置 YUYIN_LLM_PROVIDER（Claude/OpenAI/Ollama）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
     }
+}
+
+/** "已注册" / "未注册" / "—" for the voice-enrolment row. */
+private fun voiceLabel(config: YuyinConfig?): String = when (config?.voiceEnrolled) {
+    true -> "已注册"
+    false -> "未注册"
+    null -> "—"
+}
+
+@Composable
+private fun voiceColor(config: YuyinConfig?): androidx.compose.ui.graphics.Color = when (config?.voiceEnrolled) {
+    true -> OmiColors.success
+    false -> OmiColors.warning
+    null -> MaterialTheme.colorScheme.onSurface
 }
 
 private fun appVersionName(context: Context): String = try {

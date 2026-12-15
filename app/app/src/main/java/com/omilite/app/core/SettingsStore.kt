@@ -15,8 +15,9 @@ object SettingsStore {
     private const val KEY_DEVICE_LABEL = "device_label"
     private const val KEY_UPLOAD_ENABLED = "upload_enabled"
     private const val KEY_LAST_DEVICE = "last_device_address"
+    private const val KEY_YUYIN_DEVICE_ID = "yuyin_device_id"
 
-    const val DEFAULT_SERVER_URL = "http://127.0.0.1:8787/"
+    const val DEFAULT_SERVER_URL = "http://127.0.0.1:4450/"
     const val DEFAULT_DEVICE_LABEL = "Omi"
 
     private lateinit var prefs: SharedPreferences
@@ -57,6 +58,16 @@ object SettingsStore {
             prefs.edit().putString(KEY_LAST_DEVICE, value).apply()
         }
 
+    /**
+     * The device id returned by `/v1/pair` (or empty for the server's master token). It is sent as
+     * `?device=` when uploading chunks; the server uses it to group this phone's audio.
+     */
+    var yuyinDeviceId: String
+        get() = prefs.getString(KEY_YUYIN_DEVICE_ID, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_YUYIN_DEVICE_ID, value.trim()).apply()
+        }
+
     /** Adds a scheme when missing and always keeps a trailing slash, as the backend contract requires. */
     fun normalizeServerUrl(raw: String): String {
         var url = raw.trim()
@@ -80,6 +91,26 @@ object SettingsStore {
         prefs.edit()
             .putString(KEY_SERVER_URL, normalizeServerUrl(serverUrlInput))
             .putString(KEY_TOKEN, tokenInput.trim())
+            .putString(KEY_DEVICE_LABEL, deviceLabelInput.trim().ifBlank { DEFAULT_DEVICE_LABEL })
+            .putBoolean(KEY_UPLOAD_ENABLED, uploadEnabledInput)
+            .apply()
+    }
+
+    /**
+     * Saves a Yuyin connection: server URL + token (from pairing or the master token) and the
+     * paired device id. Used by the Settings screen after "保存并测试连接" or "用配对码配对".
+     */
+    fun saveYuyinConnection(
+        serverUrlInput: String,
+        tokenInput: String,
+        deviceIdInput: String,
+        deviceLabelInput: String = deviceLabel,
+        uploadEnabledInput: Boolean = uploadEnabled
+    ) {
+        prefs.edit()
+            .putString(KEY_SERVER_URL, normalizeServerUrl(serverUrlInput))
+            .putString(KEY_TOKEN, tokenInput.trim())
+            .putString(KEY_YUYIN_DEVICE_ID, deviceIdInput.trim())
             .putString(KEY_DEVICE_LABEL, deviceLabelInput.trim().ifBlank { DEFAULT_DEVICE_LABEL })
             .putBoolean(KEY_UPLOAD_ENABLED, uploadEnabledInput)
             .apply()

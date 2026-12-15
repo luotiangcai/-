@@ -9,6 +9,11 @@ Omi 吊坠(BLE, Opus 16k) → 自己的 Android App → 自己的服务器(转�
 
 **不经过 Omi 云、不依赖 Omi 官方 App、不需要 Omi 账号。** 数据落在自己的 VPS 或手机上。
 
+> **0.3.0 起：Android App 改为「安卓版 Yuyin」** —— BLE 录音 / 离线队列 / 后台保活仍是自研，
+> 上传与展示改为对接开源项目 [yuyin（余音）](https://github.com/leemingynng-create/yuyin) 的服务端
+> （电脑端、本机转写、说话人识别、AI 可选）。详见 [docs/yuyin-android.md](docs/yuyin-android.md)。
+> 旧的 `server/`（自建后端，8787）和 44 个测试保留，但 App 0.3.0 不再连它；旧数据仍在原处。
+
 ## 为什么
 
 - 官方 Omi（CV1）成品 $129 + 订阅，且 App 发行版不能改后端
@@ -22,7 +27,7 @@ Omi 吊坠(BLE, Opus 16k) → 自己的 Android App → 自己的服务器(转�
 | server 自建后端（WS 收流 / Opus 解码 / 整段转写 / 摘要 / 搜索 / 待办 / 周报 / SQLite） | ✅ 完成，44 个测试通过，端到端回放验证 |
 | docs 硬件采购 / 刷机 / 上手 / 隐私 / 部署 | ✅ 完成 |
 | tools/ble-probe（Web Bluetooth 调试页） | ✅ 完成（待真机验证） |
-| app Android 自研 App（BLE + 离线队列 + 上传 + 设备/录音/记录/总结/设置） | 🚧 v2 代码完成；静态检查通过；**未编译、待 CI/真机验证** |
+| app 安卓版 Yuyin 0.3.0（BLE + 离线队列 + 后台保活 + 设备/今日/总结/设置，上传到 Yuyin 服务端） | 🚧 代码完成；CI 编译；待接上 Yuyin 服务端后真机验证 |
 | 硬件采购 + 组装 + 刷机 | ⏳ 等用户购买/焊接（见 docs/bom.md、docs/flash.md） |
 | 真机联调 | ⏳ 硬件到货后按 docs/bring-up.md 验收 |
 

@@ -10,6 +10,19 @@
 
 ---
 
+## 0.3.0 安卓版 Yuyin
+
+上传与页面改为对接 Yuyin（余音）服务端；`BackendClient` / 旧「记录·召回·问答·导出」页面已删除。
+详见仓库根 `docs/yuyin-android.md` 与 `docs/使用说明-0.3.0.md`。
+
+- 四页签：设备（BLE + 录音控制）/ 今日（`/v1/day` 场景+句子+AI 日总结）/ 总结（`/v1/summary` 场景总结）/ 设置
+- 上传：`POST /v1/chunks?device=&start_ms=&final=`（每帧 `[2B LE 长度][Opus 帧]`，每帧 10ms）；
+  本地队列 + acked 水位 + 自动补传保留
+- 设置页：服务器地址、TOKEN、配对码（`POST /v1/pair`）、`/v1/config` 测试连接、后台录音保护
+- 固定调试签名：`app/debug.keystore`（公开测试 key，密码 android，只用于侧载测试包），
+  以后 CI 构建可直接覆盖安装
+- 版本 0.3.0 / versionCode 4；调试包名 `com.omilite.app.preview`，App 名「Yuyin 安卓」
+
 ## 0.2.1 修复（后台录音 / 录音丢失）
 
 - 服务 `START_STICKY` + `android:stopWithTask="false"` + `onTaskRemoved` 保留：划掉最近任务尽量不中断录音

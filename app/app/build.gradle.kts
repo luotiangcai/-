@@ -12,17 +12,30 @@ android {
         applicationId = "com.omilite.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    // 固定的调试签名：仓库里的 debug.keystore 是专门为这个侧载测试包生成的公开 key
+    // （store/key 密码都是 android，只用于测试包；不要在正式发布时使用）。固定它才能让每次
+    // CI 构建出来的 APK 覆盖安装到上一次的版本上，而不用卸载重装。
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".preview"
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = false

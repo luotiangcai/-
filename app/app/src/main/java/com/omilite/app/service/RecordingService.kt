@@ -19,8 +19,8 @@ import com.omilite.app.core.AppPermissions
 import com.omilite.app.core.Format
 import com.omilite.app.core.NotificationHelper
 import com.omilite.app.core.SettingsStore
-import com.omilite.app.network.BackendClient
-import com.omilite.app.network.BackendException
+import com.omilite.app.network.YuyinClient
+import com.omilite.app.network.YuyinException
 import com.omilite.app.repo.RecordingRepository
 import com.omilite.app.repo.RecordingRepository.UploadState
 import com.omilite.app.storage.FrameStore
@@ -36,7 +36,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -70,8 +69,7 @@ class RecordingService : Service() {
         private const val FRAME_POLL_MS = 150L
         private const val STATS_TICK_MS = 500L
         private const val MIN_STATS_INTERVAL_MS = 250L
-        private const val ACK_TIMEOUT_MS = 15_000L
-        private const val SOCKET_CLOSE_TIMEOUT_MS = 3_000L
+        private const val CHUNK_FRAMES = 100
         private const val LIVE_STOP_DEADLINE_MS = 300_000L
         private const val PENDING_STORE_DEADLINE_MS = 300_000L
         private const val INITIAL_BACKOFF_MS = 1_000L
@@ -309,13 +307,13 @@ class RecordingService : Service() {
     // ---------------------------------------------------------------- uploader
 
     /**
-     * Live upload loop. Streams frames while the recording is running, then finalises the session and
-     * stops the service. Network errors are retried with exponential backoff; after the user stops
-     * recording there is an overall deadline, after which the on-disk queue is kept for [retry][ACTION_UPLOAD_PENDING].
+     * Live upload loop for Yuyin: sends full 1-second chunks while recording and a final chunk
+     * (`final=1`) once the user stops. Every accepted chunk advances the local watermark, so a
+     * killed upload resumes exactly where it stopped. On failures the queue stays on disk and is
+     * picked up again by [ACTION_UPLOAD_PENDING] or on the next app start.
      */
     private suspend fun runLiveUpload(frameStore: FrameStore) = withContext(Dispatchers.IO) {
-        val configured = SettingsStore.isConfigured
-        if (!SettingsStore.uploadEnabled || !configured) {
+        if (!SettingsStore.uploadEnabled || !SettingsStore.isConfigured) {
             val reason = if (!SettingsStore.uploadEnabled) {
                 "上传已关闭，本次录音只保存在本地"
             } else {
@@ -330,8 +328,8 @@ class RecordingService : Service() {
             return@withContext
         }
 
-        val backend = BackendClient(SettingsStore.normalizedServerUrl(), SettingsStore.token)
-        var sessionId: String? = frameStore.serverSessionId
+        val client = YuyinClient(SettingsStore.normalizedServerUrl(), SettingsStore.token)
+        val device = yuyinDevice()
         var backoffMs = INITIAL_BACKOFF_MS
         var stopDeadline = Long.MAX_VALUE
 
@@ -340,39 +338,13 @@ class RecordingService : Service() {
                 stopDeadline = System.currentTimeMillis() + LIVE_STOP_DEADLINE_MS
             }
             try {
-                var currentSession = sessionId
-                if (currentSession == null) {
-                    RecordingRepository.onUploadState(UploadState.CREATING_SESSION, "创建服务端会话…")
-                    updateNotification()
-                    val created = backend.createSession(SettingsStore.deviceLabel, frameStore.firmware)
-                    frameStore.markServerSession(created.sessionId)
-                    RecordingRepository.onServerSession(created.sessionId)
-                    sessionId = created.sessionId
-                    currentSession = created.sessionId
-                }
-                val sessionForSocket = currentSession ?: throw IOException("服务端会话创建失败")
-
                 RecordingRepository.onUploadState(UploadState.STREAMING, "上传音频帧…")
-                val ackedAll = streamFrames(backend, frameStore, sessionForSocket, live = true)
-                if (!ackedAll) {
-                    throw IOException(
-                        "服务端未确认全部帧（${frameStore.ackedFrames}/${frameStore.totalFrames}）"
-                    )
-                }
-
+                updateNotification()
+                uploadQueue(client, device, frameStore, live = true)
                 RecordingRepository.onUploadState(UploadState.FINISHING, "已上传，等待服务端转写…")
                 updateNotification()
-                val ended = try {
-                    backend.endSession(sessionForSocket)
-                } catch (e: Exception) {
-                    null
-                }
-                val detail = if (ended != null && ended.status == "failed") {
-                    "上传完成，但服务端转写失败，可在「记录」页打开详情重试"
-                } else {
-                    "录音已上传，可在「记录」页查看"
-                }
-                RecordingRepository.onUploadState(UploadState.COMPLETE, detail)
+                delay(300L)
+                RecordingRepository.onUploadState(UploadState.COMPLETE, "录音已上传，稍后在「今日」里就能看到")
                 try {
                     frameStore.markActive(false)
                     frameStore.delete()
@@ -391,7 +363,7 @@ class RecordingService : Service() {
                 if (!recording && System.currentTimeMillis() > stopDeadline) {
                     RecordingRepository.onUploadState(
                         UploadState.FAILED,
-                        "上传未完成，本地队列已保留，可在录音页重试"
+                        "上传未完成，本地队列已保留；下次打开 App 会自动补传"
                     )
                     commitAndClose()
                     RecordingRepository.refreshPendingInfo(this@RecordingService)
@@ -405,51 +377,69 @@ class RecordingService : Service() {
     }
 
     /**
-     * Streams every not yet acknowledged frame through one WebSocket connection.
+     * Sends the queue from [FrameStore.ackedFrames] to the end.
      *
-     * [live] = true keeps the socket open while the recording continues and returns only after the
-     * user stopped recording and the server acknowledged the end marker. [live] = false (resuming a
-     * finished queue) streams the remaining frames and returns immediately.
-     *
-     * The frame sequence is the app-side frame index, which starts at 0 for every recording. When the
-     * socket drops mid-upload the next connection simply resends from the last acknowledged frame.
+     * While `live` it keeps at least one frame unsent (so a `final=1` chunk always has a body to
+     * carry the end marker) and returns after the user stopped and the last chunk was accepted.
+     * For a pending queue (`live=false`) it sends everything, ending with `final=1`; a queue that
+     * was already fully acknowledged (the final chunk went through before a crash) just returns.
      */
-    private suspend fun streamFrames(
-        backend: BackendClient,
+    private suspend fun uploadQueue(
+        client: YuyinClient,
+        device: String,
         frameStore: FrameStore,
-        sessionId: String,
         live: Boolean
-    ): Boolean {
-        val socket = backend.openAudioSocket(sessionId)
-        var ackedAll = false
-        try {
-            var sent = frameStore.ackedFrames
-            while (true) {
-                val total = frameStore.totalFrames
-                while (sent < total) {
-                    val frame = frameStore.readFrame(sent)
-                    if (frame == null) throw IOException("读取本地第 $sent 帧失败")
-                    if (!socket.sendFrame(sent, frame)) throw IOException("WebSocket 发送失败（第 $sent 帧）")
-                    sent++
-                    if (sent % 200L == 0L) yield()
+    ) {
+        while (true) {
+            val total = frameStore.totalFrames
+            var acked = frameStore.ackedFrames
+            while (total - acked > CHUNK_FRAMES) {
+                sendChunk(client, device, frameStore, acked, CHUNK_FRAMES, final = false)
+                acked += CHUNK_FRAMES
+            }
+            if (!live) {
+                val remaining = (frameStore.totalFrames - frameStore.ackedFrames).toInt()
+                if (remaining > 0) {
+                    sendChunk(client, device, frameStore, frameStore.ackedFrames, remaining, final = true)
                 }
-                if (!live || (!recording && sent >= frameStore.totalFrames)) break
-                delay(FRAME_POLL_MS)
+                return
             }
-
-            if (!socket.sendEnd()) throw IOException("发送结束标记失败")
-            val ack = socket.awaitAck(ACK_TIMEOUT_MS) ?: throw IOException("等待服务端确认超时")
-            if (ack.lastSeq >= 0L) {
-                frameStore.updateAcked(ack.lastSeq + 1L)
+            if (!recording) {
+                val remaining = (frameStore.totalFrames - frameStore.ackedFrames).toInt()
+                if (remaining > 0) {
+                    sendChunk(client, device, frameStore, frameStore.ackedFrames, remaining, final = true)
+                }
+                return
             }
-            socket.awaitClosed(SOCKET_CLOSE_TIMEOUT_MS)
-            ackedAll = frameStore.ackedFrames >= frameStore.totalFrames
-            publishStats(force = true)
-        } finally {
-            socket.close()
+            delay(FRAME_POLL_MS)
         }
-        return ackedAll
     }
+
+    /** Uploads one chunk (≤ [CHUNK_FRAMES] frames) and advances the acknowledged watermark. */
+    private fun sendChunk(
+        client: YuyinClient,
+        device: String,
+        frameStore: FrameStore,
+        startIndex: Long,
+        count: Int,
+        final: Boolean
+    ) {
+        if (count <= 0) throw IOException("内部错误：空的上传块")
+        val frames = ArrayList<ByteArray>(count)
+        for (i in 0 until count) {
+            val frame = frameStore.readFrame(startIndex + i)
+                ?: throw IOException("读取本地第 ${startIndex + i} 帧失败")
+            frames.add(frame)
+        }
+        val startMs = frameStore.createdAtMillis + startIndex * 10L
+        val result = client.postChunks(device, startMs, frames, final)
+        if (!result.ok) throw IOException("服务端未确认上传块")
+        frameStore.updateAcked(startIndex + count)
+        publishStats(force = true)
+        updateNotification()
+    }
+
+    private fun yuyinDevice(): String = SettingsStore.yuyinDeviceId.ifBlank { "android" }
 
     /**
      * Uploads the on-disk queues left behind by earlier failed/crashed uploads, oldest first.
@@ -471,7 +461,8 @@ class RecordingService : Service() {
     }
 
     private suspend fun runPendingUpload() = withContext(Dispatchers.IO) {
-        val backend = BackendClient(SettingsStore.normalizedServerUrl(), SettingsStore.token)
+        val client = YuyinClient(SettingsStore.normalizedServerUrl(), SettingsStore.token)
+        val device = yuyinDevice()
         val stores = try {
             FrameStore.listPending(this@RecordingService)
         } catch (e: Exception) {
@@ -489,24 +480,16 @@ class RecordingService : Service() {
         for (item in stores) {
             var finished = false
             try {
-                val sessionId = item.serverSessionId ?: backend
-                    .createSession(item.deviceName, item.firmware)
-                    .sessionId
-                    .also { created -> item.markServerSession(created) }
                 RecordingRepository.onUploadState(
                     UploadState.STREAMING,
                     "补传 ${succeeded + failed + 1}/${stores.size}…"
                 )
                 updateNotification()
-                val ackedAll = withTimeoutOrNull(PENDING_STORE_DEADLINE_MS) {
-                    streamFrames(backend, item, sessionId, live = false)
+                val done = withTimeoutOrNull(PENDING_STORE_DEADLINE_MS) {
+                    uploadQueue(client, device, item, live = false)
+                    true
                 } ?: false
-                if (ackedAll) {
-                    try {
-                        backend.endSession(sessionId)
-                    } catch (e: Exception) {
-                        // The end marker already triggered transcription server side; ignore.
-                    }
+                if (done) {
                     item.markActive(false)
                     item.delete()
                     succeeded++
@@ -538,7 +521,7 @@ class RecordingService : Service() {
 
         val detail = buildString {
             append("补传完成：成功 ").append(succeeded).append(" 段")
-            if (failed > 0) append("，失败 ").append(failed).append(" 段（本地保留）")
+            if (failed > 0) append("，失败 ").append(failed).append(" 段（本地保留，稍后再试）")
         }
         RecordingRepository.onUploadState(
             if (failed == 0) UploadState.COMPLETE else UploadState.FAILED,
@@ -715,7 +698,7 @@ class RecordingService : Service() {
     }
 
     private fun friendlyError(error: Throwable): String = when (error) {
-        is BackendException -> error.message ?: "后端错误"
+        is YuyinException -> error.message ?: "服务器错误"
         is UnknownHostException -> "无法解析服务器地址"
         is ConnectException -> "无法连接服务器（请检查地址和端口）"
         is SocketTimeoutException -> "连接服务器超时"
