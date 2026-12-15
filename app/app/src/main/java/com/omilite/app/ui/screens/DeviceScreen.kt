@@ -85,8 +85,8 @@ import kotlinx.coroutines.delay
  * Layout: connection hero card (status dot, device identity, battery gauge, connect/disconnect),
  * then the big circular record/stop button with timer, frame/lost/pending chips and upload state,
  * then the original device info / permission / usage / debug-log cards. Every original BLE control
- * and notice is preserved; the frame-stats and local-queue sections are moved over from the old
- * RecordScreen. "今日" and "总结" are read-only pages fed by the Yuyin server.
+ * and notice is preserved; the frame-stats and local-queue sections were moved over from the old
+ * recording tab. "今日" and "总结" are read-only pages fed by the Yuyin server.
  */
 @Composable
 fun DeviceScreen() {
@@ -117,7 +117,7 @@ fun DeviceScreen() {
     }
     val statusColor = connectionColor(bleState)
 
-    // Recording state derived from the shared repository, same rules as the old RecordScreen.
+    // Recording state derived from the shared repository, same rules as the old recording tab.
     val connected = bleState is BleState.Connected
     val isRecording = repositoryState.recording
     val elapsedMs = if (isRecording && repositoryState.startedAtMillis > 0L) {
@@ -492,8 +492,7 @@ fun DeviceScreen() {
 /**
  * Recording hero card: big circular record/stop button (pulsing red rings while recording), large
  * monospace timer and a status line. Idle state uses the mint accent gradient, recording uses the
- * warm red one. Moved from the old RecordScreen; names are prefixed to keep the (still compiled but
- * unused) RecordScreen free of duplicate top-level declarations.
+ * warm red one. Moved here from the old recording tab so the "设备" page owns the record controls.
  */
 @Composable
 private fun DeviceRecordHeroCard(
