@@ -128,6 +128,19 @@ internal object YuyinJson {
 
     fun list(o: JSONObject?, key: String): List<String> = stringList(if (o == null || !o.has(key)) null else o.opt(key))
 
+    /** `endpoints` is a list of `{"url","name"}` objects in the real server; accept plain strings too. */
+    fun urlList(o: JSONObject?, key: String): List<String> {
+        val value = if (o == null || !o.has(key)) null else o.opt(key)
+        if (value !is JSONArray) return stringList(value)
+        return (0 until value.length()).mapNotNull { i ->
+            when (val item = value.opt(i)) {
+                null, JSONObject.NULL -> null
+                is JSONObject -> item.optString("url", "").takeIf { it.isNotBlank() }
+                else -> item.toString().takeIf { it.isNotBlank() }
+            }
+        }
+    }
+
     fun stringList(value: Any?): List<String> = when (value) {
         null, JSONObject.NULL -> emptyList()
         is JSONArray -> (0 until value.length()).mapNotNull { i ->
@@ -201,14 +214,14 @@ internal object YuyinJson {
             retainDays = retain,
             voiceEnrolled = voice?.optBoolean("enrolled", false) ?: false,
             aiModel = str(o, "model"),
-            endpoints = list(o, "endpoints")
+            endpoints = urlList(o, "endpoints")
         )
     }
 
     fun parsePair(o: JSONObject): YuyinPairResult = YuyinPairResult(
         token = str(o, "token"),
         deviceId = if (o.has("device_id") && !o.isNull("device_id")) o.opt("device_id").toString() else "",
-        endpoints = list(o, "endpoints")
+        endpoints = urlList(o, "endpoints")
     )
 
     fun parseChunk(o: JSONObject): YuyinChunkResult = YuyinChunkResult(

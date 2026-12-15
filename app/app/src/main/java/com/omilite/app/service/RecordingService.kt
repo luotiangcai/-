@@ -69,7 +69,7 @@ class RecordingService : Service() {
         private const val FRAME_POLL_MS = 150L
         private const val STATS_TICK_MS = 500L
         private const val MIN_STATS_INTERVAL_MS = 250L
-        private const val CHUNK_FRAMES = 100
+        private const val CHUNK_FRAMES = 1000
         private const val LIVE_STOP_DEADLINE_MS = 300_000L
         private const val PENDING_STORE_DEADLINE_MS = 300_000L
         private const val INITIAL_BACKOFF_MS = 1_000L
@@ -307,7 +307,7 @@ class RecordingService : Service() {
     // ---------------------------------------------------------------- uploader
 
     /**
-     * Live upload loop for Yuyin: sends full 1-second chunks while recording and a final chunk
+     * Live upload loop for Yuyin: sends full 10-second chunks while recording and a final chunk
      * (`final=1`) once the user stops. Every accepted chunk advances the local watermark, so a
      * killed upload resumes exactly where it stopped. On failures the queue stays on disk and is
      * picked up again by [ACTION_UPLOAD_PENDING] or on the next app start.
@@ -415,7 +415,7 @@ class RecordingService : Service() {
         }
     }
 
-    /** Uploads one chunk (≤ [CHUNK_FRAMES] frames) and advances the acknowledged watermark. */
+    /** Uploads one chunk (≤ [CHUNK_FRAMES] frames, normally 10 s) and advances the acknowledged watermark. */
     private fun sendChunk(
         client: YuyinClient,
         device: String,

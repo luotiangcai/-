@@ -36,7 +36,7 @@ git clone https://github.com/leemingynng-create/yuyin && cd yuyin
 
 ### 上传约定（安卓端实现）
 
-- 每 100 帧（1 秒）发一个 chunk；`start_ms = 录音开始时刻 + 已确认帧数 × 10ms`
+- 每 1000 帧（10 秒）发一个 chunk（与官方 App 一致）；`start_ms = 录音开始时刻 + 已确认帧数 × 10ms`
 - 一个 chunk 成功后把本地水位 `ackedFrames` 前移；失败指数退避重发；服务端按 `(device, start_ms)` 去重
 - 停止录音时最后一块带 `final=1`；进程被杀/断网留下的队列在下次打开 App 或服务重启后自动补传（同样带 `final=1`）
 - 沿用 0.2.1 的 `START_STICKY` / `stopWithTask=false` / 自动补传 / 记录页待上传提示
