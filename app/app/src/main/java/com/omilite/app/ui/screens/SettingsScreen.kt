@@ -1,6 +1,10 @@
 package com.omilite.app.ui.screens
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +37,7 @@ import com.omilite.app.ui.components.BannerTone
 import com.omilite.app.ui.components.InfoRow
 import com.omilite.app.ui.components.PrimaryButton
 import com.omilite.app.ui.components.ScreenHeader
+import com.omilite.app.ui.components.SecondaryButton
 import com.omilite.app.ui.components.SectionCard
 import com.omilite.app.ui.components.StatusBanner
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +56,7 @@ fun SettingsScreen() {
 
     var serverUrl by remember { mutableStateOf(SettingsStore.serverUrl) }
     var token by remember { mutableStateOf(SettingsStore.token) }
+    var revealToken by remember { mutableStateOf(false) }
     var deviceLabel by remember { mutableStateOf(SettingsStore.deviceLabel) }
     var uploadEnabled by remember { mutableStateOf(SettingsStore.uploadEnabled) }
 
@@ -118,7 +124,7 @@ fun SettingsScreen() {
             .verticalScroll(rememberScrollState())
             .padding(bottom = 20.dp)
     ) {
-        ScreenHeader("设置", "服务器地址、TOKEN 与设备备注")
+        ScreenHeader("设置", "后端连接与上传偏好")
 
         Column(
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -145,6 +151,16 @@ fun SettingsScreen() {
                     value = token,
                     onValueChange = { token = it },
                     label = { Text("TOKEN") },
+                    visualTransformation = if (revealToken) androidx.compose.ui.text.input.VisualTransformation.None
+                        else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                    ),
+                    trailingIcon = {
+                        androidx.compose.material3.TextButton(onClick = { revealToken = !revealToken }) {
+                            Text(if (revealToken) "隐藏" else "显示")
+                        }
+                    },
                     placeholder = { Text("Bearer 之后的令牌") },
                     singleLine = true,
                     supportingText = {
@@ -192,6 +208,26 @@ fun SettingsScreen() {
                         )
                     }
                     Switch(checked = uploadEnabled, onCheckedChange = { uploadEnabled = it })
+                }
+            }
+
+            SectionCard("后台录音保护") {
+                Text(
+                    text = "从最近任务划掉 App 后，录音会尽量继续（前台服务 + 系统重启后自动补传本地队列）。" +
+                        "部分国产系统仍会强制清理后台：建议允许后台运行，并在最近任务里给本应用加锁。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryButton(
+                        onClick = { openBatterySettings(context) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("允许后台运行") }
+                    SecondaryButton(
+                        onClick = { openAppDetails(context) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("应用信息") }
                 }
             }
 
@@ -243,4 +279,36 @@ private fun appVersionName(context: Context): String = try {
     info.versionName ?: "未知"
 } catch (e: Exception) {
     "未知"
+}
+
+/** 打开“忽略电池优化”的确认框；已允许或打不开时退到应用信息页。 */
+private fun openBatterySettings(context: Context) {
+    try {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val ignoring = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+        if (!ignoring) {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + context.packageName)
+            )
+            context.startActivity(intent)
+            return
+        }
+    } catch (e: Exception) {
+        // 落到应用信息页
+    }
+    openAppDetails(context)
+}
+
+private fun openAppDetails(context: Context) {
+    try {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:" + context.packageName)
+        )
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        // 没有可用设置页时忽略
+    }
 }

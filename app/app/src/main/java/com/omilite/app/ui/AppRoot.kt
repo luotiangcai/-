@@ -1,6 +1,13 @@
 package com.omilite.app.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import com.omilite.app.ui.screens.RecallState
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.omilite.app.repo.RecordingRepository
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -61,6 +68,11 @@ private val rootTabs: List<RootTab> = listOf(
  */
 @Composable
 fun AppRoot() {
+    val recording by remember {
+        RecordingRepository.state.map { it.recording }.distinctUntilChanged()
+    }.collectAsState(RecordingRepository.state.value.recording)
+    val holder = rememberSaveableStateHolder()
+    val recall = remember { RecallState() }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     // Empty string means "no detail page open"; rememberSaveable supports strings on every API level.
     var conversationId by rememberSaveable { mutableStateOf("") }
@@ -89,6 +101,10 @@ fun AppRoot() {
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
+                                if (index != 2) {
+                                    recall.reset()
+                                    recall.query = ""
+                                }
                                 selectedTab = index
                                 conversationId = ""
                             },
@@ -96,13 +112,13 @@ fun AppRoot() {
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = tab.label,
-                                    tint = itemColor,
+                                    tint = if (index == 1 && recording) OmiColors.recordRed else itemColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                             },
                             label = {
                                 Text(
-                                    text = tab.label,
+                                    text = if (index == 1 && recording) "录音中" else tab.label,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = itemColor,
@@ -133,12 +149,14 @@ fun AppRoot() {
                     targetState = selectedTab,
                     animationSpec = tween(durationMillis = 180)
                 ) { tab ->
-                    when (tab) {
-                        0 -> DeviceScreen()
-                        1 -> RecordScreen()
-                        2 -> TimelineScreen(onOpenConversation = { id -> conversationId = id })
-                        3 -> SummaryScreen(onOpenConversation = { id -> conversationId = id })
-                        else -> SettingsScreen()
+                    holder.SaveableStateProvider(tab) {
+                        when (tab) {
+                            0 -> DeviceScreen()
+                            1 -> RecordScreen { selectedTab = 0 }
+                            2 -> TimelineScreen(recall, onOpenConversation = { id -> conversationId = id })
+                            3 -> SummaryScreen(onOpenConversation = { id -> conversationId = id })
+                            else -> SettingsScreen()
+                        }
                     }
                 }
             }

@@ -6,6 +6,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -74,7 +77,7 @@ import kotlinx.coroutines.delay
  * are still here, only re-laid-out.
  */
 @Composable
-fun RecordScreen() {
+fun RecordScreen(onConnect: () -> Unit) {
     val context = LocalContext.current
     val bleState by BleManager.state.collectAsState()
     val repositoryState by RecordingRepository.state.collectAsState()
@@ -93,14 +96,22 @@ fun RecordScreen() {
     }
 
     val connected = bleState is BleState.Connected
-    val blePermissionGranted = remember { AppPermissions.hasBlePermissions(context) }
+    val blePermissionGranted = AppPermissions.hasBlePermissions(context)
     val isRecording = repositoryState.recording
     val elapsedMs = if (isRecording && repositoryState.startedAtMillis > 0L) {
         (nowMillis - repositoryState.startedAtMillis).coerceAtLeast(0L)
     } else {
         0L
     }
-    val canStart = connected && blePermissionGranted && !isRecording
+    val canStart = connected && blePermissionGranted && !isRecording && !repositoryState.serviceRunning
+    var stalled by remember { mutableStateOf(false) }
+    LaunchedEffect(isRecording, connected, repositoryState.framesReceived) {
+        stalled = false
+        if (isRecording && connected) {
+            delay(5000L)
+            stalled = true
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -108,13 +119,20 @@ fun RecordScreen() {
             .verticalScroll(rememberScrollState())
             .padding(bottom = 20.dp)
     ) {
-        ScreenHeader("录音", "把吊坠收到的声音记录、落盘并上传")
+        ScreenHeader("录音", if (connected) "蓝牙已连接" else "吊坠未连接") {
+            if (!connected || !blePermissionGranted) TextButton(onClick = onConnect) { Text("去连接") }
+        }
 
         Column(
             modifier = Modifier.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (isRecording && (!connected || stalled)) {
+                StatusBanner(if (!connected) "蓝牙已断开，无法接收新音频。请检查吊坠连接。"
+                    else "已连续 5 秒未收到音频帧，请检查吊坠和蓝牙。", BannerTone.ERROR)
+            }
             RecordHeroCard(
+                stalled = stalled,
                 isRecording = isRecording,
                 startEnabled = canStart,
                 elapsedMs = elapsedMs,
@@ -146,6 +164,8 @@ fun RecordScreen() {
                         MaterialTheme.colorScheme.onSurface
                     }
                 )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatChip(
                     label = "待上传",
                     value = Format.count(repositoryState.pendingFrames),
@@ -164,12 +184,6 @@ fun RecordScreen() {
                 )
             }
 
-            if (!connected) {
-                StatusBanner(
-                    "尚未连接吊坠：请先到「设备」页扫描并连接，开始录音按钮才会可用。",
-                    BannerTone.INFO
-                )
-            }
             if (!blePermissionGranted || !AppPermissions.hasNotificationPermission(context)) {
                 StatusBanner(
                     "蓝牙或通知权限未授权，录音可能无法启动或看不到前台通知。请到「设备」页授权。",
@@ -186,7 +200,11 @@ fun RecordScreen() {
                 )
             }
 
-            SectionCard("实时统计") {
+            var expanded by remember { mutableStateOf(false) }
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "收起技术详情" else "查看帧统计与会话信息")
+            }
+            if (expanded) SectionCard("实时统计") {
                 InfoRow("录音时长", Format.duration(elapsedMs))
                 InfoRow("已收帧数", Format.count(repositoryState.framesReceived))
                 InfoRow("坏分片", Format.count(repositoryState.malformedFragments))
@@ -250,6 +268,7 @@ fun RecordScreen() {
  */
 @Composable
 private fun RecordHeroCard(
+    stalled: Boolean,
     isRecording: Boolean,
     startEnabled: Boolean,
     elapsedMs: Long,
@@ -283,8 +302,11 @@ private fun RecordHeroCard(
     )
 
     val statusText = when {
-        isRecording -> "正在记录 · 退出 App 也不会中断"
+        isRecording && !connected -> "连接中断 · 点按结束"
+        isRecording && stalled -> "未收到新音频 · 点按结束"
+        isRecording -> "录音中 · 点按停止"
         !connected -> "未连接吊坠 · 请先到「设备」页连接"
+        !startEnabled -> "暂不可录音 · 请检查权限或等待上传结束"
         uploadState != RecordingRepository.UploadState.IDLE &&
             uploadState != RecordingRepository.UploadState.COMPLETE -> {
             "已连接 · " + uploadStateLabel(uploadState)
@@ -309,7 +331,7 @@ private fun RecordHeroCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.size(190.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(166.dp), contentAlignment = Alignment.Center) {
                 if (isRecording) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val ringBase = size.minDimension / 2f - 16.dp.toPx()
@@ -319,10 +341,11 @@ private fun RecordHeroCard(
                 }
                 Box(
                     modifier = Modifier
-                        .size(136.dp)
+                        .size(112.dp)
                         .shadow(if (isRecording) 22.dp else 14.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(brush = if (isRecording) recordBrush else accentBrush)
+                        .background(brush = if (isRecording) recordBrush else if (startEnabled) accentBrush else Brush.linearGradient(listOf(OmiColors.cardBorder, OmiColors.chipBg)))
+                        .semantics { contentDescription = if (isRecording) "停止录音" else "开始录音" }
                         .clickable(enabled = buttonEnabled, onClick = onToggle),
                     contentAlignment = Alignment.Center
                 ) {
@@ -333,7 +356,14 @@ private fun RecordHeroCard(
                                 cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
                             )
                         } else {
-                            drawCircle(color = Color.White, radius = size.minDimension / 2f)
+                            val heights = listOf(.25f, .62f, 1f, .54f, .3f)
+                            heights.forEachIndexed { i, height ->
+                                val x = size.width * (i + .5f) / 5f
+                                val y = size.height * height * .42f
+                                drawLine(if (startEnabled) Color(0xFF08292A) else OmiColors.textSecondary,
+                                    Offset(x, center.y - y), Offset(x, center.y + y), 4.dp.toPx(),
+                                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            }
                         }
                     }
                 }
@@ -345,7 +375,7 @@ private fun RecordHeroCard(
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 38.sp
+                    fontSize = 38.sp, lineHeight = 46.sp
                 ),
                 color = timerColor
             )
@@ -365,10 +395,11 @@ private fun RecordHeroCard(
                     textAlign = TextAlign.Center
                 )
             }
+            if (isRecording) FrameHistory()
             if (!isRecording && !buttonEnabled) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "连接吊坠并完成蓝牙授权后即可开始",
+                    text = "录音期间请保持手机与吊坠连接",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -421,3 +452,37 @@ private fun uploadStateColor(state: RecordingRepository.UploadState): Color = wh
 
 private fun shortId(id: String): String =
     if (id.length <= 13) id else id.substring(0, 8) + "…" + id.substring(id.length - 4)
+
+/** Counts of received frames, never an estimate of microphone volume. */
+@Composable
+private fun FrameHistory() {
+    var rates by remember { mutableStateOf(emptyList<Long>()) }
+    LaunchedEffect(Unit) {
+        var last = RecordingRepository.state.value.framesReceived
+        while (true) {
+            delay(1000)
+            val now = RecordingRepository.state.value.framesReceived
+            rates = (rates + (now - last).coerceAtLeast(0L)).takeLast(30)
+            last = now
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Canvas(Modifier.fillMaxWidth().height(32.dp)) {
+        val step = size.width / 30
+        val peak = (rates.maxOrNull() ?: 1L).coerceAtLeast(1L)
+        repeat(30) { i ->
+            val n = rates.getOrNull(i + rates.size - 30)
+            val height = (n ?: 0L).toFloat() / peak * (size.height - 4.dp.toPx())
+            val x = (i + .5f) * step
+            drawLine(when (n) {
+                null -> OmiColors.cardBorder
+                0L -> OmiColors.warning
+                else -> OmiColors.accent
+            }, Offset(x, size.height - 2.dp.toPx()), Offset(x, size.height - height - 2.dp.toPx()),
+                strokeWidth = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text("接收速率  ·  ${rates.lastOrNull() ?: "—"} 帧/秒", style = MaterialTheme.typography.labelMedium,
+        color = OmiColors.textSecondary)
+}

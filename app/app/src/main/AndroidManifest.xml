@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 后台录音保护：请求忽略电池优化（设置页有入口） -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Android 11 and below: classic Bluetooth permissions + location for BLE scanning. -->
     <uses-permission
@@ -55,6 +57,7 @@
         <service
             android:name=".service.RecordingService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice|dataSync" />
     </application>
 

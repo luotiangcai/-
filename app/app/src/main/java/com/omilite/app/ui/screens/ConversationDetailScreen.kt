@@ -193,6 +193,7 @@ fun ConversationDetailScreen(conversationId: String, onBack: () -> Unit) {
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    NoteActions(currentDetail)
                     if (currentDetail.isProcessing) {
                         Spacer(modifier = Modifier.size(6.dp))
                         StatusBanner("服务端仍在转写，页面每 3 秒自动刷新。", BannerTone.INFO)

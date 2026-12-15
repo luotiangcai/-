@@ -273,7 +273,7 @@ fun SummaryScreen(onOpenConversation: (String) -> Unit) {
     ) {
         ScreenHeader(
             title = "总结",
-            subtitle = "本周录音统计与待办事项",
+            subtitle = "近 7 天的录音与待办",
             action = {
                 TextButton(onClick = { reload(true) }, enabled = !refreshing) {
                     Text(if (refreshing) "刷新中…" else "刷新")

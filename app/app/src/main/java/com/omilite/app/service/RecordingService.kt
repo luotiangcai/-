@@ -129,9 +129,30 @@ class RecordingService : Service() {
                 startPendingUpload()
             }
             ACTION_STOP -> stopRecordingAndFinalize()
-            else -> finishAndStop()
+            else -> {
+                // 系统重启服务（START_STICKY，intent 为 null）或未知 action：
+                // 如果有被中断/未上传的本地录音，先把它补传完，别让录音“消失”。
+                ensureForeground(connectDeviceType = false)
+                val pendingFrames = try {
+                    FrameStore.pendingStats(this).frames
+                } catch (e: Exception) {
+                    0L
+                }
+                if (pendingFrames > 0L) {
+                    startPendingUpload()
+                } else {
+                    finishAndStop()
+                }
+            }
         }
-        return Service.START_NOT_STICKY
+        // 进程被杀后由系统尽量重启服务；配合 onTaskRemoved 让录音不因划掉最近任务而中断。
+        return Service.START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // 从最近任务划掉应用时：不要停止录音/上传；服务保持前台运行。
+        // 若系统仍把它杀掉，START_STICKY 会在进程/服务重启后走 else 分支自动补传本地队列。
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

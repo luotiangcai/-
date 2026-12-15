@@ -92,7 +92,7 @@ fun DeviceScreen() {
             .verticalScroll(rememberScrollState())
             .padding(bottom = 20.dp)
     ) {
-        ScreenHeader("设备", "扫描并连接 Omi 吊坠，查看固件、电量与音频编码")
+        ScreenHeader("设备", "Omi 吊坠与蓝牙连接")
 
         Column(
             modifier = Modifier.padding(horizontal = 16.dp),

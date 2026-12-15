@@ -1,5 +1,6 @@
 package com.omilite.app.ui.screens
 
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.omilite.app.core.Format
 import com.omilite.app.network.BackendClient
 import com.omilite.app.network.ConversationSummary
+import com.omilite.app.repo.RecordingRepository
 import com.omilite.app.ui.components.BannerTone
 import com.omilite.app.ui.components.EmptyHint
 import com.omilite.app.ui.components.ScreenHeader
@@ -80,11 +84,20 @@ import java.time.format.DateTimeFormatter
  * backend timestamps are converted to the device timezone and grouped by local calendar day.
  */
 @Composable
-fun TimelineScreen(onOpenConversation: (String) -> Unit) {
+internal fun TimelineScreen(recall: RecallState, onOpenConversation: (String) -> Unit) {
+    var mode by rememberSaveable { mutableStateOf(0) }
+    ScreenContent(mode, { if (it != mode) { recall.reset(); recall.query = ""; mode = it } }, recall, onOpenConversation)
+}
+
+@Composable
+private fun ScreenContent(mode: Int, select: (Int) -> Unit, recall: RecallState, onOpenConversation: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val thresholdPx = with(density) { 64.dp.toPx() }
+    val context = LocalContext.current
+    val pendingStats by RecordingRepository.pending.collectAsState()
+    LaunchedEffect(Unit) { RecordingRepository.refreshPendingInfo(context) }
 
     var items by remember { mutableStateOf<List<ConversationSummary>>(emptyList()) }
     val today = LocalDate.now()
@@ -128,8 +141,8 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        reload(false)
+    LaunchedEffect(mode) {
+        if (mode == 0) reload(false)
     }
 
     // Parsing/grouping is only redone when the fetched list changes, not when the day changes.
@@ -173,17 +186,27 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().nestedScroll(nestedScrollConnection)) {
+    Column(modifier = Modifier.fillMaxSize().then(if (mode == 0) Modifier.nestedScroll(nestedScrollConnection) else Modifier)) {
         ScreenHeader(
             title = "记录",
-            subtitle = "按天回看录音时间线，点一条进入详情",
+            subtitle = null,
             action = {
-                TextButton(onClick = { reload(true) }, enabled = !loading) {
+                if (mode == 0) TextButton(onClick = { reload(true) }, enabled = !loading) {
                     Text(if (refreshing) "刷新中…" else "刷新")
                 }
             }
         )
 
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("按日期", "搜原文", "问录音").forEachIndexed { i, label ->
+                FilterChip(selected = i == mode, onClick = { select(i) }, label = { Text(label) })
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        if (mode != 0) {
+            androidx.compose.runtime.key(mode) { RecallPanel(recall, mode == 2, onOpenConversation) }
+            return@Column
+        }
         // Date card: ←  12月12日 周五  →  plus a "今天" shortcut. Never navigates into the future.
         Card(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -265,6 +288,37 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
             }
         }
 
+        // 本地还有没上传的录音（被划掉/崩溃/断网留下的队列）：提示出来，避免用户以为录音丢了。
+        if (pendingStats.frames > 0L) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = OmiCardShape,
+                colors = CardDefaults.cardColors(containerColor = OmiColors.chipBg),
+                border = BorderStroke(1.dp, OmiColors.warning.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "本地还有 ${pendingStats.sessions} 段录音未上传",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "共 ${Format.count(pendingStats.frames)} 帧；打开 App/联网后会自动补传，也可手动上传",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { RecordingRepository.uploadPending(context) }) {
+                        Text("立即上传")
+                    }
+                }
+            }
+        }
+
         // Simple pull-to-refresh indicator that appears while the finger drags the list down.
         if (pullOffset > 0f || refreshing) {
             Row(
@@ -308,9 +362,10 @@ fun TimelineScreen(onOpenConversation: (String) -> Unit) {
                     CircularProgressIndicator()
                 }
             }
+            errorText.isNotBlank() && items.isEmpty() -> Unit
             dayEntries.isEmpty() -> {
                 EmptyHint(
-                    message = "这一天还没有记录。\n先去「录音」页录一段，转写完成后会出现在这里。",
+                    message = "最近 200 条中没有当天的记录。\n先去「录音」页录一段，转写完成后会出现在这里。",
                     emoji = "🗓️"
                 )
             }

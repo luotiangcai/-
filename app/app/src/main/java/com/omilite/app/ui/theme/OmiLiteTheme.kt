@@ -13,14 +13,14 @@ import androidx.compose.ui.unit.sp
 
 /**
  * Dark-only Material 3 colour scheme, tuned for a small pendant recorder that is usually used in the
- * dark. The palette is a deep navy background with a calm blue accent, so the app looks like a
+ * dark. The palette is a deep navy background with a calm mint accent, so the app looks like a
  * polished night-mode product instead of the flat default Material dark theme.
  */
 private val OmiDarkColors = darkColorScheme(
-    primary = Color(0xFF5AA9FF),
-    onPrimary = Color(0xFF04121F),
-    primaryContainer = Color(0xFF15304C),
-    onPrimaryContainer = Color(0xFFD6E7FF),
+    primary = Color(0xFF58DEC6),
+    onPrimary = Color(0xFF042821),
+    primaryContainer = Color(0xFF103F3A),
+    onPrimaryContainer = Color(0xFFD1FFF4),
     secondary = Color(0xFF6FD6E8),
     onSecondary = Color(0xFF00252C),
     secondaryContainer = Color(0xFF123A42),
@@ -29,12 +29,12 @@ private val OmiDarkColors = darkColorScheme(
     onTertiary = Color(0xFF2A1A00),
     tertiaryContainer = Color(0xFF4A3200),
     onTertiaryContainer = Color(0xFFFFE0A8),
-    background = Color(0xFF0B0F14),
+    background = Color(0xFF0B1116),
     onBackground = Color(0xFFE6EDF7),
-    surface = Color(0xFF121821),
+    surface = Color(0xFF131F26),
     onSurface = Color(0xFFE6EDF7),
-    surfaceVariant = Color(0xFF1A2230),
-    onSurfaceVariant = Color(0xFF8FA3BF),
+    surfaceVariant = Color(0xFF1B2B33),
+    onSurfaceVariant = Color(0xFFA6BBC4),
     outline = Color(0xFF3A4A60),
     outlineVariant = Color(0xFF232E3D),
     error = Color(0xFFFF8B8B),
@@ -49,29 +49,29 @@ private val OmiDarkColors = darkColorScheme(
  * stays visually consistent.
  */
 object OmiColors {
-    /** Main blue accent; same hue as `MaterialTheme.colorScheme.primary`. */
-    val accent = Color(0xFF5AA9FF)
+    /** Main mint accent; same hue as `MaterialTheme.colorScheme.primary`. */
+    val accent = Color(0xFF58DEC6)
 
     /** Softer accent used for secondary labels and hover-ish surfaces. */
-    val accentSoft = Color(0xFF8FC6FF)
+    val accentSoft = Color(0xFFA5F5DC)
 
     val success = Color(0xFF4ADE80)
     val warning = Color(0xFFFFC46B)
     val danger = Color(0xFFFF7B7B)
 
     val textPrimary = Color(0xFFE6EDF7)
-    val textSecondary = Color(0xFF8FA3BF)
+    val textSecondary = Color(0xFFA6BBC4)
 
     /** Card / hero surfaces are a touch lighter than the page background. */
-    val cardBg = Color(0xFF121821)
-    val cardBorder = Color(0xFF223043)
-    val chipBg = Color(0xFF1A2230)
+    val cardBg = Color(0xFF131F26)
+    val cardBorder = Color(0xFF273A43)
+    val chipBg = Color(0xFF1B2B33)
 
     /** Muted chart bars for "not today" days. */
-    val chartBar = Color(0xFF2A4A6B)
+    val chartBar = Color(0xFF326463)
 
     /** "Today" bar in the weekly chart. */
-    val chartBarToday = Color(0xFF5AA9FF)
+    val chartBarToday = Color(0xFF58DEC6)
 
     /** Recording in progress: warm red button + pulsing rings. */
     val recordRed = Color(0xFFFF5D6C)
@@ -94,8 +94,8 @@ val OmiChipShape = RoundedCornerShape(12.dp)
 private val OmiTypography = Typography(
     headlineSmall = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp
+        fontSize = 25.sp,
+        lineHeight = 33.sp
     ),
     headlineMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
